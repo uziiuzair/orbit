@@ -1,0 +1,527 @@
+/* Ported from ~/ooozzy/arlo-desktop/app/src/dayline/dayline.css. Keep in step with it;
+   the canonical spec is ~/ooozzy/arlo/docs/design/DAYLINE.md. */
+
+/*
+ * The Dayline sky. Transcribed from experiments/dayline-background/dayline.html.
+ * Canonical spec: ~/ooozzy/arlo/docs/design/DAYLINE.md — arlo wins on conflict.
+ *
+ * The ground sets the text, line and accent variables for the whole document.
+ * Content still lives inside .dayline rather than on top of it, because the
+ * layer rules below are scoped to this element's children. Dark mode is simply
+ * the evening.
+ */
+
+.dayline {
+  position: relative;
+  height: 100%;
+  background: var(--bg);
+  color: var(--tx);
+  transition: background 0.8s ease, color 0.8s ease;
+  overflow: hidden;
+}
+
+/*
+ * The ground's tokens live on the document, not on .dayline.
+ *
+ * They started on .dayline, which was wrong in a way that only showed once
+ * something rendered outside it: overlays portal to document.body, so a dialog
+ * came up with no --bg, no --tx and no --a at all, and every color-mix()
+ * referencing them collapsed to transparent. Scoping them to a div also said
+ * something false — the ground is the time of day, which is a fact about the
+ * session and not a property of one element.
+ *
+ * DaylineBackground mirrors data-ground / data-mood / data-weather onto <html>
+ * for these, and keeps them on .dayline for the layer rules further down, which
+ * genuinely are about that element's children.
+ */
+:root {
+  /* The ground is painted here as well as on .dayline, and that is not
+     redundant.
+
+     .dayline is exactly 100% of the viewport with overflow:hidden, so it
+     guarantees the ground only within itself. Everything portalled to
+     document.body — the command palette, every Modal, the account menu — lands
+     OUTSIDE it, and so does any overflow the document picks up. Whatever shows
+     there was Tauri's window backgroundColor, a fixed dusk violet that matches
+     exactly one of the six skies, and it appeared as a hard seam against the
+     night ground the moment anything pushed the document past 100%.
+
+     Painting :root means the ground is the ground everywhere, including the
+     places .dayline cannot reach. Pairs with D-005: the tokens were already
+     mirrored here so overlays could resolve them; this is the same argument
+     applied to the background those overlays sit on. */
+  background: var(--bg);
+
+  /* Defaults, overridden per ground below. */
+  --bg: #f5efdf;
+  /*
+   * PAPER, and it does not follow the clock.
+   *
+   * Every other colour here moves with the sky. These two must not: they are
+   * the sheet a message from somebody else is printed on, and a message is a
+   * document rather than part of Arlo's surface. Fixing them is also the only
+   * way they can be safe — Dayline's `--tx` is dark in the morning and LIGHT
+   * at night, so ink taken from it would be invisible on white paper after
+   * dusk and perfect all afternoon.
+   *
+   * Declared once here because four places had already copied the literals —
+   * Mail, MailBody and the evidence page twice — and the fifth copy is where
+   * they drift apart.
+   *
+   * The one place that CANNOT use them is `MailBody`'s iframe: custom
+   * properties do not cascade across a document boundary, so its inline
+   * stylesheet repeats the values and says so.
+   */
+  --sheet: #faf7f2;
+  --sheet-ink: #2d2d2d;
+
+  --tx: #221733;
+  --tx-2: #534d5d;
+  /* --tx-3 IS A MARK INK, NOT A TEXT INK. Measured against every ground it
+     lands at 2.01:1 on sunset, 2.29:1 on morning and afternoon, 2.34:1 on dawn
+     — body text needs 4.5:1 and even large text needs 3:1, so it clears neither
+     on any light sky. On dusk and night it reaches ~3.6:1, which is why the
+     failure reads as a light-mode bug when it is really this ink being wrong
+     for prose everywhere.
+
+     THERE IS NO ROOM FOR A THIRD LEGIBLE INK. --tx-2 is itself only 4.1:1 on
+     sunset, so anything derived to clear 4.5:1 comes out DARKER than --tx-2 and
+     inverts the hierarchy it was meant to sit below. Two text inks is what
+     these grounds hold. A third level of quiet is made with size and weight,
+     not with a third colour.
+
+     Use --tx-3 for a dot, a caret or a disabled glyph. Use --tx-2 for anything
+     anyone has to read. */
+  --tx-3: #70687f;
+  /* Hairlines are derived from the ink, never fixed per ground.
+     They were six hardcoded pairs, each picked against the flat --bg swatch —
+     but the painted sky is darker and more saturated than that swatch, because
+     the orb, the ambient wash, the gloom and the grain all sit on top of it. A
+     line chosen to be a shade darker than #eed8d2 therefore ends up LIGHTER
+     than what is actually behind it, and reads as a white streak across the
+     page. Mixing from --tx cannot make that mistake: it is always ink over
+     whatever is there, and it inverts by itself at dusk when --tx does. */
+  /* Shadows are NOT derived from the ink, and this is the exception that
+     proves the hairline rule above.
+
+     A hairline must invert with the ground: it is ink over whatever is there,
+     so mixing it from --tx is right. A shadow must NOT invert. It is the
+     absence of light, and it is darker than its ground on all six skies. Mixed
+     from --tx it becomes a HALO at dusk and night, where --tx is nearly white —
+     which is exactly what happened to the account menu: a pale glow around the
+     panel that read as the surface emitting light.
+
+     Tinted toward the ink's violet rather than neutral black, so it does not
+     read as grey smoke on a violet sky. */
+  --shade: 258 46% 3%;
+
+  /* HOW MUCH OF IT, because a shadow's colour must not invert with the sky but
+     its STRENGTH has to. The alphas beside every --shade were tuned on the
+     night sky, where a near-black shadow barely separates from a near-black
+     ground and needs to be laid on heavily. The same values over a pale
+     afternoon are a smudge — which is what Uzair saw.
+
+     One scalar rather than two sets of values, so the ten alphas across
+     AccountMenu and Board keep the ratios they were tuned with and only their
+     overall weight moves. Light grounds take roughly a fifth of the ink; dusk
+     and night take all of it. */
+  --shade-a: 0.22;
+  --ln: color-mix(in srgb, var(--tx) 11%, transparent);
+  --ln-2: color-mix(in srgb, var(--tx) 20%, transparent);
+  --sky-ink: #4c5c6e;
+  --a: #7240fe;
+  --a-ink: #fff;
+  --a-soft: #efeaff;
+  --a-deep: #5219be;
+
+  /* Two meanings the mood accent must never carry, drawn from the Studio Ink
+     palette rather than invented. They are properties of the data, so they do
+     not change when the day's shape changes. Darkened here for the daylight
+     grounds; the dusk and night blocks restore the palette values, which need
+     the extra luminance to read against a dark sky. */
+  --a-time: #7a5000;      /* selective yellow, deepened. Quiet, overdue, waiting. */
+  --a-settled: #00674f;   /* caribbean green, deepened. Resolved, and resolved well. */
+  --stars: 0;
+  --ambient: rgba(255, 216, 130, 0.36);
+  --cloud: rgba(102, 100, 132, 0.52);
+  --rain: rgba(84, 76, 118, 0.6);
+  --flake: #ffffff;
+  --flakeglow: rgba(104, 118, 158, 0.7);
+  --orb-core: rgba(255, 224, 120, 0.85);
+  --orb-mid: rgba(255, 182, 0, 0.32);
+  --orb-op: 1;
+}
+
+/* -------- six skies -------- */
+
+:root[data-ground="dawn"] {
+  --bg: #f4e7e3;
+  --tx: #2b1a35; --tx-2: #544861; --tx-3: #736086;
+  --ambient: rgba(240, 155, 150, 0.52);
+  --sky-ink: #4a3260;
+  --orb-core: rgba(255, 190, 140, 0.9);
+  --orb-mid: rgba(238, 110, 90, 0.34);
+}
+
+:root[data-ground="morning"] {
+  --bg: #f5efdf;
+  --tx: #221733; --tx-2: #534d5d; --tx-3: #70687f;
+  --ambient: rgba(255, 216, 130, 0.36);
+  --sky-ink: #4c5c6e;
+  --orb-core: rgba(255, 232, 150, 0.85);
+  --orb-mid: rgba(255, 200, 60, 0.3);
+}
+
+:root[data-ground="afternoon"] {
+  --bg: #f1f0e1;
+  --tx: #221733; --tx-2: #534d5d; --tx-3: #70687f;
+  --ambient: rgba(185, 226, 215, 0.34);
+  --sky-ink: #3f6a70;
+  --orb-core: rgba(255, 246, 200, 0.9);
+  --orb-mid: rgba(180, 232, 220, 0.3);
+}
+
+:root[data-ground="sunset"] {
+  --bg: #eed8d2;
+  --tx: #331a35; --tx-2: #523f4d; --tx-3: #785668;
+  --ambient: rgba(255, 150, 95, 0.58);
+  --sky-ink: #43265c;
+  --orb-core: rgba(255, 150, 80, 0.95);
+  --orb-mid: rgba(220, 90, 120, 0.4);
+}
+
+:root[data-ground="dusk"] {
+  /* A dark shadow on a dark ground needs all of itself to read at all. */
+  --shade-a: 1;
+  --a-time: #ffb600;
+  --a-settled: #25e2a6;
+  --bg: #241837;
+  --tx: #f4eefc; --tx-2: #b3a4ca; --tx-3: #8e81a5;
+  --a-ink: #1a1028; --a-soft: #2f2149;
+  --ambient: rgba(125, 82, 152, 0.5);
+  --sky-ink: #e3d3f2;
+  --stars: 0.32;
+  --orb-core: rgba(220, 160, 180, 0.5);
+  --orb-mid: rgba(150, 100, 180, 0.26);
+  --orb-op: 0.85;
+}
+
+:root[data-ground="night"] {
+  /* A dark shadow on a dark ground needs all of itself to read at all. */
+  --shade-a: 1;
+  --a-time: #ffb600;
+  --a-settled: #25e2a6;
+  --bg: #100a1b;
+  --tx: #f2ecfb; --tx-2: #a99cc0; --tx-3: #82759d;
+  --a-ink: #140d20; --a-soft: #241738;
+  --ambient: rgba(56, 38, 96, 0.55);
+  --sky-ink: #8f80ab;
+  --stars: 0.5;
+  --orb-core: rgba(210, 200, 240, 0.42);
+  --orb-mid: rgba(140, 120, 220, 0.2);
+  --orb-op: 0.8;
+}
+
+/* -------- mood accents (Creative Log status language) --------
+   The accent colours actions, the hot phrase, the now-mark and nothing else.
+   Never two moods in one view. */
+
+:root[data-mood="violet"] { --a: #7240fe; --a-deep: #5219be; --a-soft: #efeaff; }
+:root[data-mood="coral"]  { --a: #fe6a39; --a-deep: #c51909; --a-soft: #ffe9dd; }
+:root[data-mood="green"]  { --a: #00a476; --a-deep: #00674f; --a-soft: #dffaef; }
+:root[data-mood="turq"]   { --a: #05a7b5; --a-deep: #0b8493; --a-soft: #ddfbfc; }
+:root[data-mood="red"]    { --a: #ed113c; --a-deep: #a80931; --a-soft: #ffe3e6; }
+
+/* On dark grounds the accent lightens so it stays legible against the sky. */
+:root[data-ground="dusk"][data-mood="violet"],
+:root[data-ground="night"][data-mood="violet"] { --a: #9f85ff; --a-deep: #cfbdff; --a-soft: #2b1d4a; }
+:root[data-ground="dusk"][data-mood="coral"],
+:root[data-ground="night"][data-mood="coral"]  { --a: #ff8b58; --a-deep: #ffc5a9; --a-soft: #3a2113; }
+:root[data-ground="dusk"][data-mood="green"],
+:root[data-ground="night"][data-mood="green"]  { --a: #25e2a6; --a-deep: #a0fad5; --a-soft: #0d3329; }
+:root[data-ground="dusk"][data-mood="turq"],
+:root[data-ground="night"][data-mood="turq"]   { --a: #1eeef2; --a-deep: #a3fefe; --a-soft: #0b3238; }
+:root[data-ground="dusk"][data-mood="red"],
+:root[data-ground="night"][data-mood="red"]    { --a: #ff697b; --a-deep: #ffcad0; --a-soft: #3d141f; }
+
+/* -------- the layer stack. Every layer is inert. -------- */
+
+.sky-layers,
+.sky-layers * {
+  pointer-events: none;
+}
+
+/* 2. ONE radial, centred on the orb. One sun, one light. */
+.sky {
+  position: absolute;
+  inset: -120px;
+  background: radial-gradient(1500px 1050px at var(--ax, 70%) var(--ay, 220px), var(--ambient), transparent 66%);
+  filter: blur(70px);
+  transition: background 0.9s ease, filter 1s ease, opacity 1s ease;
+}
+
+/* 3. Grain. This is what kills gradient banding. */
+.grain {
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%22180%22%20height%3D%22180%22%3E%3Cfilter%20id%3D%22n%22%3E%3CfeTurbulence%20type%3D%22fractalNoise%22%20baseFrequency%3D%220.9%22%20numOctaves%3D%222%22%20stitchTiles%3D%22stitch%22/%3E%3C/filter%3E%3Crect%20width%3D%22180%22%20height%3D%22180%22%20filter%3D%22url%28%23n%29%22%20opacity%3D%220.55%22/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+  opacity: 0.2;
+  mix-blend-mode: soft-light;
+}
+
+/* 4. Stars. Texture, never content. */
+.stars {
+  position: absolute;
+  inset: 0;
+  opacity: var(--stars);
+  transition: opacity 0.8s ease;
+}
+
+.stars i {
+  position: absolute;
+  display: block;
+  border-radius: 50%;
+  background: #efe9ff;
+  animation: twinkle 3.8s ease-in-out infinite alternate;
+}
+
+@keyframes twinkle {
+  from { opacity: 0.08; }
+  to { opacity: 0.5; }
+}
+
+/* 5. Meteors, night and dusk only. */
+.meteors {
+  position: absolute;
+  inset: 0;
+}
+
+.meteor {
+  position: absolute;
+  width: 120px;
+  height: 1.5px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, rgba(238, 233, 255, 0.65), transparent);
+  transform: rotate(28deg);
+  opacity: 0;
+  animation: shoot 1.4s ease-out forwards;
+}
+
+@keyframes shoot {
+  0% { opacity: 0; transform: rotate(28deg) translateX(0); }
+  10% { opacity: 0.55; }
+  100% { opacity: 0; transform: rotate(28deg) translateX(360px); }
+}
+
+/* 7. The light: a blurred orb, not a drawn sun. */
+.orb {
+  position: absolute;
+  width: 1000px;
+  height: 1000px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle, var(--orb-core) 0%, var(--orb-mid) 34%, transparent 68%);
+  filter: blur(92px);
+  opacity: var(--orb-op);
+  transition:
+    left 1.1s cubic-bezier(0.4, 0, 0.2, 1),
+    top 1.1s cubic-bezier(0.4, 0, 0.2, 1),
+    background 0.9s ease,
+    opacity 0.9s ease;
+}
+
+/* 8. Its reflection, pinned to the bottom edge. */
+.mirror {
+  position: absolute;
+  width: 820px;
+  height: 320px;
+  border-radius: 50%;
+  bottom: -160px;
+  transform: translateX(-50%);
+  background: radial-gradient(ellipse at center, var(--orb-mid), transparent 66%);
+  filter: blur(80px);
+  opacity: 0.55;
+  transition: left 1.1s cubic-bezier(0.4, 0, 0.2, 1), background 0.9s ease, opacity 0.9s ease;
+}
+
+/* -------- 6. weather: texture, never content --------
+   The differentiator on light grounds is NOT the particles. It is that overcast
+   steals the colour: the ambient desaturates and dims, and a gloom settles. */
+
+.dayline[data-weather="clouds"] .sky { filter: blur(70px) saturate(0.45); opacity: 0.6; }
+.dayline[data-weather="rain"] .sky   { filter: blur(70px) saturate(0.4); opacity: 0.55; }
+.dayline[data-weather="storm"] .sky  { filter: blur(70px) saturate(0.3); opacity: 0.45; }
+.dayline[data-weather="snow"] .sky   { filter: blur(70px) saturate(0.35); opacity: 0.7; }
+
+.gloom {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: rgba(96, 94, 120, 0.14);
+  transition: opacity 1s ease, background 1s ease;
+}
+
+.dayline[data-weather="clouds"] .gloom { opacity: 1; }
+.dayline[data-weather="rain"] .gloom { opacity: 1; background: rgba(88, 86, 116, 0.18); }
+.dayline[data-weather="storm"] .gloom { opacity: 1; background: rgba(60, 56, 92, 0.22); }
+.dayline[data-weather="snow"] .gloom { opacity: 1; background: rgba(255, 255, 255, 0.15); }
+.dayline[data-ground="dusk"][data-weather="snow"] .gloom,
+.dayline[data-ground="night"][data-weather="snow"] .gloom { background: rgba(220, 228, 255, 0.05); }
+
+/* Particle inks are per-ground, same as text. */
+:root[data-ground="dusk"],
+:root[data-ground="night"] {
+  --cloud: rgba(120, 105, 160, 0.22);
+  --rain: rgba(190, 180, 230, 0.28);
+  --flake: rgba(235, 238, 255, 0.6);
+  --flakeglow: transparent;
+}
+
+:root[data-weather="storm"] { --cloud: rgba(96, 88, 126, 0.6); }
+:root[data-ground="dusk"][data-weather="storm"],
+:root[data-ground="night"][data-weather="storm"] { --cloud: rgba(70, 60, 105, 0.4); }
+
+.clouds {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 1s ease;
+}
+
+.dayline[data-weather="clouds"] .clouds,
+.dayline[data-weather="rain"] .clouds,
+.dayline[data-weather="storm"] .clouds { opacity: 1; }
+
+.cloud {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(46px);
+  background: var(--cloud);
+  animation: drift linear infinite;
+}
+
+@keyframes drift {
+  from { transform: translateX(-16vw); }
+  to { transform: translateX(116vw); }
+}
+
+.dayline[data-weather="clouds"] .orb,
+.dayline[data-weather="rain"] .orb { opacity: 0.6; }
+.dayline[data-weather="storm"] .orb { opacity: 0.35; }
+.dayline[data-weather="snow"] .orb { opacity: 0.5; }
+.dayline[data-weather="clouds"] .mirror,
+.dayline[data-weather="rain"] .mirror { opacity: 0.3; }
+.dayline[data-weather="storm"] .mirror { opacity: 0.18; }
+.dayline[data-weather="snow"] .mirror { opacity: 0.25; }
+
+.rain {
+  position: absolute;
+  inset: -40px 0 0 0;
+  opacity: 0;
+  transition: opacity 1s ease;
+}
+
+.dayline[data-weather="rain"] .rain { opacity: 0.5; }
+.dayline[data-weather="storm"] .rain { opacity: 0.7; }
+
+.drop {
+  position: absolute;
+  top: -8%;
+  width: 1.5px;
+  height: 72px;
+  border-radius: 1px;
+  background: linear-gradient(180deg, transparent, var(--rain));
+  animation: fall linear infinite;
+  transform: rotate(8deg);
+}
+
+@keyframes fall {
+  from { transform: rotate(8deg) translateY(-10vh); }
+  to { transform: rotate(8deg) translateY(120vh); }
+}
+
+.snowl {
+  position: absolute;
+  inset: -40px 0 0 0;
+  opacity: 0;
+  transition: opacity 1s ease;
+}
+
+.dayline[data-weather="snow"] .snowl { opacity: 0.85; }
+
+/* Fall on transform, sway on margin-left, so the two never fight. */
+.flake {
+  position: absolute;
+  top: -6%;
+  border-radius: 50%;
+  background: var(--flake);
+  box-shadow: 0 0 0 1px var(--flakeglow), 0 0 6px var(--flakeglow);
+  animation: fallS linear infinite, sway ease-in-out infinite alternate;
+}
+
+@keyframes fallS {
+  from { transform: translateY(-8vh); }
+  to { transform: translateY(116vh); }
+}
+
+@keyframes sway {
+  from { margin-left: -16px; }
+  to { margin-left: 16px; }
+}
+
+.wisps {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 1s ease;
+}
+
+.dayline[data-weather="wind"] .wisps { opacity: 0.55; }
+.dayline[data-weather="wind"] .cloud { animation-duration: 26s !important; }
+
+.wisp {
+  position: absolute;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, var(--rain), transparent);
+  animation: sweep linear infinite;
+}
+
+@keyframes sweep {
+  from { transform: translateX(-30vw); }
+  to { transform: translateX(135vw); }
+}
+
+.flash {
+  position: absolute;
+  inset: 0;
+  background: rgba(235, 228, 255, 0.5);
+  opacity: 0;
+}
+
+.flash.on {
+  animation: bolt 0.5s ease-out;
+}
+
+@keyframes bolt {
+  0% { opacity: 0; }
+  8% { opacity: 0.35; }
+  20% { opacity: 0.05; }
+  32% { opacity: 0.22; }
+  100% { opacity: 0; }
+}
+
+/* All motion dies here. */
+@media (prefers-reduced-motion: reduce) {
+  .stars i,
+  .cloud,
+  .drop,
+  .flake,
+  .wisp,
+  .meteor,
+  .flash {
+    animation: none !important;
+  }
+  .meteor { display: none; }
+}

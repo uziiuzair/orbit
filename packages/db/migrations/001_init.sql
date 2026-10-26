@@ -1,0 +1,122 @@
+-- 001 init. Verbatim from docs/02-data-model.md, which is authoritative.
+-- PRAGMAs are set by open(), not here: journal_mode cannot change inside a transaction.
+
+
+CREATE TABLE venture (
+  id          TEXT PRIMARY KEY,            -- slug from ventures.yml: 'arlo', 'presence'
+  name        TEXT NOT NULL,
+  status      TEXT NOT NULL CHECK (status IN ('active','paused','sunset')),
+  url         TEXT,
+  folder_glob TEXT,                        -- '~/ooozzy/arlo*'
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+
+CREATE TABLE venture_source (
+  id           INTEGER PRIMARY KEY,
+  venture_id   TEXT NOT NULL REFERENCES venture(id),
+  kind         TEXT NOT NULL,   -- revenue|analytics|uptime|deploy|crm|support|repo|email|calendar|agent
+  provider     TEXT NOT NULL,   -- stripe|paddle|polar|lemonsqueezy|plausible|umami|posthog|uptime_kuma|gatus|upptime|vercel|coolify|dokploy|twenty|chatwoot|github|git|gmail|gcal|claude-code|codex|cursor|ccusage
+  external_id  TEXT,            -- site_id / store_id / monitor_id / projectId / owner/repo / account email
+  config_json  TEXT,            -- non-secret knobs
+  secret_ref   TEXT,            -- env var name in secrets.env; never the value
+  auth_mode    TEXT NOT NULL DEFAULT 'orbit' CHECK (auth_mode IN ('orbit','provider-mcp','none')),
+  enabled      INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE metric_snapshot (
+  venture_id    TEXT NOT NULL REFERENCES venture(id),
+  metric        TEXT NOT NULL,  -- mrr_cents|arr_cents|active_subs|churn_rate|mrr_new_cents|mrr_churn_cents|visitors_1d|signups_1d|uptime_30d|deploy_state|deploy_age_s|open_conversations|pipeline_cents|agent_cost_usd|commits_1d|prs_merged_1d
+  captured_at   TEXT NOT NULL,  -- run time truncated to day, UTC
+  period_start  TEXT,
+  period_end    TEXT,
+  value_num     REAL,
+  value_int     INTEGER,
+  value_text    TEXT,
+  currency      TEXT,
+  source        TEXT NOT NULL,
+  source_kind   TEXT NOT NULL CHECK (source_kind IN ('provider_metric','computed','scraped')),
+  provenance    TEXT NOT NULL,
+  PRIMARY KEY (venture_id, metric, captured_at)
+);
+CREATE INDEX ix_snapshot_latest ON metric_snapshot (venture_id, metric, captured_at DESC);
+
+CREATE VIEW venture_latest AS
+SELECT s.* FROM metric_snapshot s
+JOIN (SELECT venture_id, metric, MAX(captured_at) captured_at
+      FROM metric_snapshot GROUP BY venture_id, metric) m
+USING (venture_id, metric, captured_at);
+
+CREATE TABLE events (
+  event_id      TEXT PRIMARY KEY,   -- ULID at ingest
+  source        TEXT NOT NULL,      -- 'github://uziiuzair/arlo' | 'git://~/ooozzy/arlo' | 'gmail://business@...' | 'gcal://primary' | 'claude-code://<host>' | 'codex://<host>' | 'cursor://<host>' | 'stripe://acct_..' | 'vercel://prj_..'
+  source_ref    TEXT NOT NULL,      -- sha | gmail message id | gcal event id | evt_.. | session_id | deployment uid
+  type          TEXT NOT NULL,      -- git.commit | github.pr.opened | github.pr.merged | github.check.completed | deploy.succeeded | deploy.failed | email.received | email.sent | calendar.event | agent.session | agent.file_edit | payment.received | subscription.changed | metric.threshold
+  ts            TEXT NOT NULL,
+  ts_end        TEXT,
+  observed_at   TEXT NOT NULL,
+  actor         TEXT,               -- 'me' | email | 'claude-code' | 'codex' | 'cursor'
+  subject       TEXT,               -- repo path | threadId | PR number | invoice id
+  title         TEXT,
+  body          TEXT,               -- searchable, capped 2000 chars, never full MIME
+  payload       TEXT NOT NULL,      -- upstream JSON verbatim
+  payload_hash  TEXT NOT NULL,
+  schema_ver    INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (source, source_ref)
+);
+CREATE INDEX idx_events_ts ON events(ts);
+CREATE VIRTUAL TABLE events_fts USING fts5(title, body, content='events', content_rowid='rowid');
+
+CREATE TABLE event_ventures (
+  event_id      TEXT NOT NULL REFERENCES events(event_id),
+  venture_id    TEXT NOT NULL,      -- slug | 'personal' | 'unknown'
+  confidence    REAL NOT NULL,
+  method        TEXT NOT NULL,      -- rule:trailer|rule:path|rule:repo|rule:domain|rule:alias|rule:thread|rule:calendar|rule:account|llm:<model>|manual
+  rule_id       TEXT,
+  decided_at    TEXT NOT NULL,
+  superseded_by TEXT,               -- never delete, supersede
+  PRIMARY KEY (event_id, decided_at)
+);
+CREATE INDEX idx_ev_venture ON event_ventures(venture_id, superseded_by);
+
+CREATE TABLE sync_state (
+  source        TEXT PRIMARY KEY,
+  cursor        TEXT,               -- historyId | syncToken | ETag | last sha | byte offset
+  last_run_at   TEXT,
+  last_status   TEXT,
+  last_error    TEXT
+);
+
+CREATE TABLE agent_session (
+  event_id      TEXT PRIMARY KEY REFERENCES events(event_id),
+  agent         TEXT NOT NULL,      -- claude-code|codex|cursor|opencode|gemini
+  cwd           TEXT NOT NULL,
+  git_branch    TEXT,
+  files_touched TEXT,               -- JSON array
+  last_message  TEXT,               -- last_assistant_message, capped 4000
+  tokens_in     INTEGER, tokens_out INTEGER, cost_usd REAL,  -- from ccusage, API-equivalent estimate
+  tier          TEXT CHECK (tier IN ('claimed','evidenced','verified')),
+  tier_basis    TEXT                -- JSON: commits found, PR, checks, deploy
+);
+
+CREATE TABLE brief (
+  venture_id    TEXT NOT NULL,
+  date          TEXT NOT NULL,
+  provider      TEXT NOT NULL,      -- claude-cli|codex-cli|anthropic|openai
+  model         TEXT,
+  input_ids     TEXT NOT NULL,      -- JSON array of event ids sent
+  raw_json      TEXT NOT NULL,      -- model output before validation
+  valid_json    TEXT NOT NULL,      -- after validator
+  report        TEXT NOT NULL,      -- validator report JSON (dropped, demoted, rejected ids)
+  cost_usd      REAL,
+  created_at    TEXT NOT NULL,
+  PRIMARY KEY (venture_id, date)
+);
+
+CREATE TABLE run (
+  id            TEXT PRIMARY KEY,   -- ULID
+  stage         TEXT NOT NULL,
+  started_at    TEXT NOT NULL, finished_at TEXT,
+  status        TEXT NOT NULL,      -- ok|failed|partial
+  summary       TEXT                -- JSON counters
+);
+

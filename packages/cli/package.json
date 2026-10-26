@@ -1,0 +1,13 @@
+{
+  "name": "@orbit/cli",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "bin": { "orbit": "./src/cli.ts" },
+  "dependencies": {
+    "@orbit/attribute": "workspace:*",
+    "@orbit/daemon": "workspace:*",
+    "@orbit/db": "workspace:*",
+    "commander": "^14.0.1"
+  }
+}

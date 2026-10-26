@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest"
+import { attribute, ingestEvents, migrate, open, orbitData, syncVentures, unattributedEvents } from "./index.ts"
+
+const commit = (ref: string, ts: string, subject = "/r/arlo") => ({
+  source: "git://~/r/arlo",
+  source_ref: ref,
+  type: "git.commit",
+  ts,
+  subject,
+  title: `commit ${ref}`,
+  payload: { ref },
+})
+
+describe("db", () => {
+  it("applies every migration once", () => {
+    const db = open(":memory:")
+    expect(migrate(db)).toEqual([])
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view')").pluck().all()
+    for (const t of ["venture", "venture_source", "metric_snapshot", "venture_latest", "events", "event_ventures", "sync_state", "agent_session", "brief", "run"]) {
+      expect(tables).toContain(t)
+    }
+  })
+
+  it("ingest is idempotent and only updates on payload change", () => {
+    const db = open(":memory:")
+    expect(ingestEvents(db, [commit("a", "2026-10-01T00:00:00Z")])).toEqual({ inserted: 1, updated: 0 })
+    expect(ingestEvents(db, [commit("a", "2026-10-01T00:00:00Z")])).toEqual({ inserted: 0, updated: 0 })
+    const changed = { ...commit("a", "2026-10-01T00:00:00Z"), payload: { ref: "a", v: 2 } }
+    expect(ingestEvents(db, [changed])).toEqual({ inserted: 0, updated: 1 })
+    expect(db.prepare("SELECT COUNT(*) FROM events").pluck().get()).toBe(1)
+  })
+
+  it("keeps FTS in step with the ledger", () => {
+    const db = open(":memory:")
+    ingestEvents(db, [{ ...commit("a", "2026-10-01T00:00:00Z"), title: "wire the orbit dashboard" }])
+    const hit = db.prepare("SELECT COUNT(*) FROM events_fts WHERE events_fts MATCH 'orbit'").pluck().get()
+    expect(hit).toBe(1)
+  })
+
+  it("supersedes attributions instead of deleting them", () => {
+    const db = open(":memory:")
+    syncVentures(db, [{ id: "arlo", name: "Arlo", status: "active", folders: ["/r/arlo"] }])
+    ingestEvents(db, [commit("a", "2026-10-01T00:00:00Z")])
+    const [e] = unattributedEvents(db)
+    attribute(db, { event_id: e!.event_id, venture_id: "unknown", confidence: 0, method: "rule:none", rule_id: null }, new Date("2026-10-01T01:00:00Z"))
+    expect(unattributedEvents(db)).toHaveLength(0)
+    attribute(db, { event_id: e!.event_id, venture_id: "arlo", confidence: 1, method: "manual", rule_id: null }, new Date("2026-10-01T02:00:00Z"))
+    const rows = db.prepare("SELECT venture_id, superseded_by FROM event_ventures ORDER BY decided_at").all()
+    expect(rows).toEqual([
+      { venture_id: "unknown", superseded_by: "2026-10-01T02:00:00Z" },
+      { venture_id: "arlo", superseded_by: null },
+    ])
+  })
+
+  it("orbitData reports recency, windows and shared-day edges", () => {
+    const db = open(":memory:")
+    syncVentures(db, [
+      { id: "arlo", name: "Arlo", status: "active", folders: [] },
+      { id: "presence", name: "Presence", status: "active", folders: [] },
+      { id: "dusty", name: "Dusty", status: "active", folders: [] },
+    ])
+    const days = ["2026-10-20", "2026-10-21", "2026-10-22"]
+    ingestEvents(db, [
+      ...days.map((d, i) => commit(`a${i}`, `${d}T10:00:00Z`)),
+      ...days.map((d, i) => ({ ...commit(`p${i}`, `${d}T12:00:00Z`), source: "git://~/r/presence" })),
+    ])
+    for (const e of unattributedEvents(db)) {
+      const v = e.source.endsWith("presence") ? "presence" : "arlo"
+      attribute(db, { event_id: e.event_id, venture_id: v, confidence: 1, method: "rule:path", rule_id: null })
+    }
+    const o = orbitData(db, { now: new Date("2026-10-27T00:00:00Z") })
+    const arlo = o.ventures.find((v) => v.id === "arlo")!
+    expect(arlo).toMatchObject({ last_ts: "2026-10-22T10:00:00Z", events_7d: 3, events_30d: 3, events_total: 3 })
+    expect(arlo.recent[0]!.title).toBe("commit a2")
+    expect(o.ventures.find((v) => v.id === "dusty")).toMatchObject({ last_ts: null, events_total: 0 })
+    expect(o.ventures.at(-1)!.id).toBe("dusty")
+    expect(o.edges).toEqual([{ a: "arlo", b: "presence", shared_days: 3 }])
+  })
+})

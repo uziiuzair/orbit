@@ -1,0 +1,131 @@
+import type { DB } from "./open.ts"
+
+/**
+ * Read model for the dashboard orbit. Everything here is SQL over the ledger
+ * and the live (unsuperseded) attributions; nothing is inferred by a model.
+ */
+
+export interface OrbitActivity {
+  event_id: string
+  type: string
+  ts: string
+  title: string | null
+  subject: string | null
+}
+
+export interface OrbitVenture {
+  id: string
+  name: string
+  status: "active" | "paused" | "sunset"
+  url: string | null
+  /** Newest attributed event, RFC 3339, or null if the ledger has never seen it. */
+  last_ts: string | null
+  first_ts: string | null
+  events_7d: number
+  events_30d: number
+  events_90d: number
+  events_total: number
+  recent: OrbitActivity[]
+}
+
+/** Two ventures worked on the same days: the context switches you actually make. */
+export interface OrbitEdge {
+  a: string
+  b: string
+  shared_days: number
+}
+
+export interface OrbitData {
+  now: string
+  ventures: OrbitVenture[]
+  edges: OrbitEdge[]
+  ledger: {
+    events: number
+    unknown: number
+    last_collect: { finished_at: string | null; status: string } | null
+  }
+}
+
+const DAY = 86_400_000
+
+export interface OrbitOptions {
+  now?: Date
+  recentPerVenture?: number
+  /** Window for shared-day edges. */
+  edgeDays?: number
+  /** Minimum shared active days before two ventures get a line. */
+  edgeMinDays?: number
+}
+
+export function orbitData(db: DB, opts: OrbitOptions = {}): OrbitData {
+  const now = opts.now ?? new Date()
+  const iso = (msAgo: number) => new Date(now.getTime() - msAgo).toISOString().replace(/\.\d{3}Z$/, "Z")
+  const recentN = opts.recentPerVenture ?? 6
+  const edgeDays = opts.edgeDays ?? 30
+  const edgeMin = opts.edgeMinDays ?? 3
+
+  const rows = db
+    .prepare(
+      `WITH live AS (
+         SELECT ev.venture_id, e.event_id, e.ts
+         FROM event_ventures ev JOIN events e USING (event_id)
+         WHERE ev.superseded_by IS NULL
+       )
+       SELECT v.id, v.name, v.status, v.url,
+              MAX(l.ts) AS last_ts,
+              MIN(l.ts) AS first_ts,
+              COUNT(l.event_id) AS events_total,
+              SUM(l.ts >= @d7) AS events_7d,
+              SUM(l.ts >= @d30) AS events_30d,
+              SUM(l.ts >= @d90) AS events_90d
+       FROM venture v LEFT JOIN live l ON l.venture_id = v.id
+       GROUP BY v.id
+       ORDER BY last_ts IS NULL, last_ts DESC`
+    )
+    .all({ d7: iso(7 * DAY), d30: iso(30 * DAY), d90: iso(90 * DAY) }) as Array<
+    Omit<OrbitVenture, "recent">
+  >
+
+  const recentStmt = db.prepare(
+    `SELECT e.event_id, e.type, e.ts, e.title, e.subject
+     FROM event_ventures ev JOIN events e USING (event_id)
+     WHERE ev.venture_id = ? AND ev.superseded_by IS NULL
+     ORDER BY e.ts DESC LIMIT ?`
+  )
+
+  const ventures: OrbitVenture[] = rows.map((r) => ({
+    ...r,
+    events_7d: r.events_7d ?? 0,
+    events_30d: r.events_30d ?? 0,
+    events_90d: r.events_90d ?? 0,
+    recent: recentStmt.all(r.id, recentN) as OrbitActivity[],
+  }))
+
+  const edges = db
+    .prepare(
+      `WITH days AS (
+         SELECT DISTINCT ev.venture_id AS v, substr(e.ts, 1, 10) AS d
+         FROM event_ventures ev JOIN events e USING (event_id)
+         WHERE ev.superseded_by IS NULL AND ev.venture_id NOT IN ('unknown', 'personal')
+           AND e.ts >= @since
+       )
+       SELECT a.v AS a, b.v AS b, COUNT(*) AS shared_days
+       FROM days a JOIN days b ON a.d = b.d AND a.v < b.v
+       GROUP BY a.v, b.v
+       HAVING COUNT(*) >= @min
+       ORDER BY shared_days DESC`
+    )
+    .all({ since: iso(edgeDays * DAY), min: edgeMin }) as OrbitEdge[]
+
+  const events = db.prepare("SELECT COUNT(*) FROM events").pluck().get() as number
+  const unknown = db
+    .prepare("SELECT COUNT(*) FROM event_ventures WHERE venture_id = 'unknown' AND superseded_by IS NULL")
+    .pluck()
+    .get() as number
+  const last_collect =
+    (db
+      .prepare("SELECT finished_at, status FROM run WHERE stage = 'collect' ORDER BY started_at DESC LIMIT 1")
+      .get() as { finished_at: string | null; status: string } | undefined) ?? null
+
+  return { now: now.toISOString(), ventures, edges, ledger: { events, unknown, last_collect } }
+}

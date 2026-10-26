@@ -1,0 +1,77 @@
+import { spawn, type ChildProcess } from "node:child_process"
+import { existsSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { Cron } from "croner"
+import { open } from "@orbit/db"
+import { loadConfig } from "./config.ts"
+import { makeLogger } from "./log.ts"
+import { runAll, runStage } from "./pipeline.ts"
+
+const WEB = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "apps", "web")
+const MISSED_AFTER_MS = 20 * 3_600_000
+
+/**
+ * `orbit daemon`: the Next.js server plus the croner scheduler, in one
+ * process (D3). Nothing thinks between runs (D4). The launchd installer
+ * (`orbit start` without --foreground) is not built yet.
+ */
+export function startDaemon({ foreground }: { foreground: boolean }): void {
+  const config = loadConfig()
+  const log = makeLogger(foreground)
+  const db = open()
+  const plog = (msg: string, extra?: Record<string, unknown>) => log.info(extra ?? {}, msg)
+
+  const web = startWeb(config.port, foreground)
+  log.info({ port: config.port }, `orbit listening on http://127.0.0.1:${config.port}`)
+
+  const nightly = new Cron(config.schedule.nightly, () => {
+    runAll({ db, log: plog })
+  })
+  if (config.schedule.light) {
+    new Cron(config.schedule.light, () => {
+      runStage("collect", { db, log: plog })
+      runStage("attribute", { db, log: plog })
+    })
+  }
+
+  // A 05:00 job does not fire while the Mac sleeps. Every five minutes, run
+  // the missed day once if the last nightly is more than 20h old (docs/06).
+  const catchUp = () => {
+    const last = db
+      .prepare("SELECT MAX(started_at) FROM run WHERE stage = 'render'")
+      .pluck()
+      .get() as string | null
+    if (!last || Date.now() - new Date(last).getTime() > MISSED_AFTER_MS) {
+      log.info({ last }, "nightly missed, catching up")
+      runAll({ db, log: plog })
+    }
+  }
+  setInterval(catchUp, 5 * 60_000)
+  log.info({ next: nightly.nextRun()?.toISOString() }, "nightly scheduled")
+
+  const stop = () => {
+    nightly.stop()
+    web.kill("SIGTERM")
+    db.close()
+    process.exit(0)
+  }
+  process.on("SIGINT", stop)
+  process.on("SIGTERM", stop)
+}
+
+/**
+ * Bound to 127.0.0.1 only. The packaged standalone server when its static
+ * assets sit beside it (the publish step copies them, docs/06), `next start`
+ * over a plain build, `next dev` otherwise.
+ */
+function startWeb(port: number, foreground: boolean): ChildProcess {
+  const standalone = join(WEB, ".next", "standalone", "apps", "web")
+  const env = { ...process.env, PORT: String(port), HOSTNAME: "127.0.0.1" }
+  const stdio = foreground ? "inherit" : "ignore"
+  if (existsSync(join(standalone, ".next", "static"))) {
+    return spawn(process.execPath, [join(standalone, "server.js")], { env, stdio })
+  }
+  const mode = existsSync(join(WEB, ".next", "BUILD_ID")) ? "start" : "dev"
+  return spawn("pnpm", ["exec", "next", mode, "-H", "127.0.0.1", "-p", String(port)], { cwd: WEB, env, stdio })
+}

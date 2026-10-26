@@ -1,0 +1,521 @@
+/*
+ * Base layer and shell, ported from Arlo desktop (tokens.css, App.css,
+ * views/Contacts.css). The colour system is NOT here: the Dayline ground
+ * declares it on :root (components/dayline/dayline.css), because the ground
+ * follows the clock and sets text, line and accent for the whole document.
+ * No hardcoded colour belongs in this file.
+ */
+
+@font-face {
+  font-family: "Fraunces";
+  src: url("./fraunces.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-body: "Avenir Next", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --content-top: 34px;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body { height: 100%; }
+
+body {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 15.5px;
+  line-height: 1.62;
+  -webkit-font-smoothing: antialiased;
+  /* The window never scrolls; the content column does. */
+  overflow: hidden;
+}
+
+h1, h2, h3 {
+  font-family: var(--font-display);
+  font-variation-settings: "SOFT" 40, "WONK" 1;
+}
+
+:focus-visible {
+  outline: 2px solid var(--a);
+  outline-offset: 3px;
+}
+
+::selection { background: var(--a-soft); }
+
+.tabular { font-variant-numeric: tabular-nums; }
+
+/* --- shell --------------------------------------------------------------- */
+
+.app {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  padding: var(--content-top) 20px 22px;
+  min-height: 0;
+}
+
+/* Set in the display face rather than an image: Orbit has no wordmark yet. */
+.wordmark {
+  margin: 0;
+  font-family: var(--font-display);
+  font-variation-settings: "opsz" 72, "SOFT" 48, "WONK" 1;
+  font-size: 1.7rem;
+  line-height: 1;
+  font-weight: 580;
+  letter-spacing: -0.03em;
+  color: var(--tx);
+}
+
+.lenses {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 28px;
+}
+
+.lens {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--tx-2);
+  padding: 6px 0;
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  text-decoration: none;
+  transition: color 0.2s;
+}
+
+.lens::before { content: ""; width: 5px; height: 5px; flex: none; }
+.lens:hover { color: var(--tx); }
+
+/* Active is weight plus an accent dot. No fill: a background would introduce a
+   container shape to a layout whose grammar is space and hairlines. */
+.lens[aria-current="page"] { color: var(--tx); font-weight: 650; }
+.lens[aria-current="page"]::before {
+  border-radius: 50%;
+  background: var(--a);
+  transform: translateY(-3px);
+}
+
+.railfoot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--tx) 58%, transparent);
+}
+
+.railfoot strong { font-weight: 650; color: var(--tx-2); }
+
+.main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--content-top) 40px 26px 12px;
+  overflow: hidden;
+}
+
+/* One sentence first: what is true right now, in the display face. */
+.lede {
+  margin: 0 0 22px;
+  max-width: 30ch;
+  font-family: var(--font-display);
+  font-variation-settings: "opsz" 130, "SOFT" 46, "WONK" 1;
+  font-size: clamp(1.8rem, 2.6vw, 2.5rem);
+  line-height: 1.08;
+  letter-spacing: -0.028em;
+  font-weight: 560;
+  color: var(--tx);
+}
+
+.lede em { font-style: normal; color: var(--a); }
+
+.lede code {
+  font-family: var(--font-mono);
+  font-size: 0.62em;
+  letter-spacing: 0;
+  color: var(--a);
+}
+
+/* --- view head (eyebrow triplet) ------------------------------------------ */
+
+.eyebrow-plain {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--tx-2);
+}
+
+.view-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 0 0 14px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--tx-2);
+}
+
+.view-head::after {
+  content: "";
+  flex: 1;
+  order: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--tx) 18%, transparent);
+}
+
+.view-head-note { order: 2; color: var(--tx-3); letter-spacing: 0.14em; }
+
+.view-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* --- orbit (ported from Arlo views/Contacts.css) ------------------------- */
+
+.orbit-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 32px;
+}
+
+.orbit-body > .view-col { min-height: 0; }
+
+.orbit {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.orbit-svg {
+  display: block;
+  cursor: grab;
+  /* The layout settles; it is not a thing to select. */
+  touch-action: none;
+}
+
+.orbit-svg:active { cursor: grabbing; }
+
+/* Rings, drawn from the ink at a fixed opacity rather than a line token, so
+   they hold on every ground instead of vanishing at noon. */
+.ring {
+  fill: none;
+  stroke: var(--tx);
+  stroke-opacity: 0.13;
+  stroke-width: 1;
+}
+
+.ring[data-ring="new"] {
+  stroke-opacity: 0.09;
+  stroke-dasharray: 3 6;
+}
+
+/* Who has met whom. Barely there until you point at someone: a graph this size
+   drawn at full strength is a hairball, and the map's first job is still
+   distance and drift. */
+.edge {
+  stroke: var(--tx);
+  stroke-opacity: 0.1;
+  stroke-width: 1;
+  transition: stroke-opacity 0.18s, stroke 0.18s;
+}
+
+.edge[data-lit] {
+  stroke: var(--a);
+  stroke-opacity: 0.6;
+  stroke-width: 1.5;
+}
+
+/* You. The softest thing on the map, not the loudest. */
+.you-glow {
+  fill: var(--a);
+  opacity: 0.14;
+}
+
+.you-dot {
+  fill: var(--a);
+  opacity: 0.9;
+}
+
+.you-label {
+  fill: var(--a-ink);
+  text-anchor: middle;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+/* --- nodes -------------------------------------------------------------- */
+
+.orbit-node {
+  cursor: pointer;
+  outline: none;
+}
+
+.node-dot {
+  fill: var(--bg);
+  stroke: var(--tx);
+  stroke-opacity: 0.28;
+  stroke-width: 1;
+  transition: stroke 0.18s, stroke-opacity 0.18s, stroke-width 0.18s;
+}
+
+.node-initials {
+  fill: var(--tx);
+  fill-opacity: 0.62;
+  text-anchor: middle;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+  transition: fill 0.18s, fill-opacity 0.18s;
+}
+
+/* Time is time: a quiet contact wears the time accent, never the affordance. */
+.node-halo {
+  fill: none;
+  stroke: var(--a-time);
+  stroke-opacity: 0.4;
+  stroke-width: 1.25;
+}
+
+.orbit-node[data-linked] .node-dot {
+  stroke: var(--a);
+  stroke-opacity: 0.7;
+  stroke-width: 1.5;
+}
+
+.orbit-node[data-linked] .node-initials {
+  fill: var(--a);
+  fill-opacity: 0.9;
+}
+
+.orbit-node[data-active] .node-dot,
+.orbit-node:focus-visible .node-dot {
+  stroke: var(--a);
+  stroke-opacity: 1;
+  stroke-width: 2;
+}
+
+.orbit-node[data-active] .node-initials,
+.orbit-node:focus-visible .node-initials {
+  fill: var(--a);
+  fill-opacity: 1;
+}
+
+/* --- chrome ------------------------------------------------------------- */
+
+.orbit-reset {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 4;
+  appearance: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--tx-2);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--tx) 20%, transparent);
+  border-radius: 99px;
+  padding: 4px 12px;
+  cursor: pointer;
+  transition: color 0.2s, border-color 0.2s;
+}
+
+.orbit-reset:hover {
+  color: var(--tx);
+  border-color: color-mix(in srgb, var(--a) 55%, transparent);
+}
+
+/* Opaque for the same reason the picker panel is: it floats over arbitrary
+   content and must not let the map show through its own words. */
+.orbit-tip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 5;
+  white-space: nowrap;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid color-mix(in srgb, var(--tx) 22%, transparent);
+  box-shadow: 0 14px 30px -14px rgb(0 0 0 / 0.4);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tip-name {
+  font-family: var(--font-display);
+  font-variation-settings: "opsz" 18, "SOFT" 40, "WONK" 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--tx);
+}
+
+.tip-sub {
+  font-size: 12.5px;
+  color: var(--tx-2);
+}
+
+.orbit-legend {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--tx-2);
+}
+
+/* Venture names sit under their discs: there are tens of ventures, not
+   hundreds of people, so the map can afford to say what each one is. */
+.node-name {
+  fill: var(--tx);
+  fill-opacity: 0.55;
+  text-anchor: middle;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 3px;
+  stroke-opacity: 0.7;
+  transition: fill 0.18s, fill-opacity 0.18s;
+}
+
+.orbit-node[data-ring="drifting"] .node-name { fill-opacity: 0.4; }
+.orbit-node[data-active] .node-name,
+.orbit-node:focus-visible .node-name { fill: var(--a); fill-opacity: 1; }
+.orbit-node[data-linked] .node-name { fill: var(--a); fill-opacity: 0.85; }
+
+/* --- dossier ------------------------------------------------------------ */
+
+/* A column, not a card: one hairline separates it from the map. */
+.orbit-side {
+  border-left: 1px solid color-mix(in srgb, var(--tx) 16%, transparent);
+  padding-left: 26px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.dossier.is-empty { color: var(--tx-2); font-size: 14px; max-width: 34ch; }
+.dossier.is-empty p:last-child { margin: 0; }
+
+.dossier-name {
+  margin: 0 0 4px;
+  font-family: var(--font-display);
+  /* Above 24px, so wonk is on. */
+  font-variation-settings: "opsz" 72, "SOFT" 44, "WONK" 1;
+  font-size: 1.85rem;
+  line-height: 1.05;
+  letter-spacing: -0.025em;
+  font-weight: 560;
+  color: var(--tx);
+}
+
+.dossier-role { margin: 0 0 18px; font-size: 13.5px; color: var(--tx-2); }
+
+/* Time is time: silence wears the time accent, never the affordance. */
+.dossier-quiet { color: var(--a-time); }
+
+.facts {
+  margin: 0 0 22px;
+  padding: 0;
+  border-top: 1px solid color-mix(in srgb, var(--tx) 16%, transparent);
+}
+
+.facts > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--tx) 16%, transparent);
+}
+
+.facts dt {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--tx-2);
+}
+
+.facts dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--tx-2);
+  text-align: right;
+}
+
+.recent { margin: 0; padding: 0; list-style: none; }
+
+.recent li {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--tx) 10%, transparent);
+}
+
+.recent-title {
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--tx);
+  overflow-wrap: anywhere;
+}
+
+.recent-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tx-3);
+}
+
+@media (max-width: 1000px) {
+  .orbit-body { grid-template-columns: minmax(0, 1fr); }
+  .orbit-side { display: none; }
+}

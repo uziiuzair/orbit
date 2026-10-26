@@ -1,0 +1,23 @@
+{
+  "name": "@ooozzy/orbit",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Local-first founder cockpit",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "packageManager": "pnpm@11.20.0",
+  "scripts": {
+    "orbit": "tsx packages/cli/src/cli.ts",
+    "dev": "pnpm --filter @orbit/web dev",
+    "build": "pnpm --filter @orbit/web build",
+    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter @orbit/web typecheck",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "tsx": "^4.23.15",
+    "typescript": "~5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

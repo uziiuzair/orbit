@@ -1,0 +1,11 @@
+{
+  "name": "@orbit/collectors",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@orbit/attribute": "workspace:*",
+    "@orbit/db": "workspace:*"
+  }
+}
