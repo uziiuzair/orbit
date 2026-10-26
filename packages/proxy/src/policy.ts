@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { homedir } from "node:os"
 import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 
 // The command policy is the safety boundary between a model-driven agent and the
@@ -292,8 +293,9 @@ const has = (p: Parsed, ...names: string[]) => p.opts.some((o) => names.includes
 //   (verified: log.showSignature=true makes log and show run gpg.program), and `--no-ext-diff --no-textconv`
 //   to the subcommands that render diffs (log, show, diff). blame applies textconv
 //   filters by default (verified: it runs diff.<driver>.textconv), so it gets
-//   `--no-textconv` too. The caller also sets GIT_CONFIG_NOSYSTEM, GIT_CONFIG_GLOBAL,
-//   GIT_PAGER, GIT_TERMINAL_PROMPT and GIT_OPTIONAL_LOCKS in the environment.
+//   `--no-textconv` too. The environment is proxyEnv() below (GIT_CONFIG_NOSYSTEM,
+//   GIT_CONFIG_GLOBAL, GIT_PAGER, GIT_TERMINAL_PROMPT, GIT_OPTIONAL_LOCKS), and exec.ts
+//   neutralises the repo's filter drivers before running.
 // - Aliases: git never lets an alias shadow a builtin, and only builtins are listed.
 // - Options that write (--output, -o), execute (--ext-diff, --textconv,
 //   --show-signature, --open-files-in-pager, --upload-pack) or read files the agent
@@ -425,7 +427,7 @@ const GIT: Record<string, GitSub> = {
 // so checkGit passes --work-tree=<repository top> instead; verified to override it.
 const REFLOG_WRITES = ["expire", "delete", "drop", "write"]
 
-const GIT_PREFIX = [
+export const GIT_PREFIX: readonly string[] = [
   "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "log.showSignature=false",
   "-c", "core.hooksPath=/dev/null", "-c", "format.pretty=medium", "-c", "safe.bareRepository=explicit",
 ]
@@ -518,7 +520,7 @@ function checkGit(args: string[], ctx: Ctx, subcommands: string[]): string[] {
 // inside the roots. Returns the directory holding .git: the working tree top that
 // Orbit passes as --work-tree, overriding any core.worktree in the repo's config.
 // objects/info/alternates can still point object reads elsewhere; that is left to the
-// sandbox's read rules (Task 11).
+// read rules in sandbox.sb.
 function checkRepo(base: string, roots: string[]): string {
   const outside = (what: string) => refuse(`git: the repository's ${what} is outside the venture's folders, so git cannot be run here`)
   for (let dir = base; contained(dir, roots); dir = dirname(dir)) {
@@ -543,6 +545,26 @@ function checkRepo(base: string, roots: string[]): string {
   refuse("git: no repository found inside the venture's folders at this cwd")
 }
 
+// The whole environment of every program the proxy runs, and of the discovery check
+// below, so the two cannot drift: git must see the same configuration when Orbit asks
+// where the repository is as when it runs the agent's command. Nothing is inherited
+// from Orbit's own environment except HOME and LANG: no GIT_DIR, GIT_WORK_TREE,
+// GIT_CONFIG_PARAMETERS, GIT_ALTERNATE_OBJECT_DIRECTORIES, RIPGREP_CONFIG_PATH, and no
+// secrets. PATH is fixed rather than inherited, so a relative or project-writable entry
+// in Orbit's PATH (pnpm prepends node_modules/.bin) can never pick which binary runs.
+export function proxyEnv(): Record<string, string> {
+  return {
+    PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    HOME: process.env.HOME ?? homedir(),
+    LANG: process.env.LANG || "en_US.UTF-8",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_PAGER: "cat",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_OPTIONAL_LOCKS: "0",
+  }
+}
+
 // The static walk above can disagree with git's own discovery (implicit bare repos,
 // config Orbit does not parse), so git is asked directly, with Orbit's prefix and a
 // config-free environment, where its git dir and common dir are; both must resolve
@@ -555,13 +577,7 @@ function checkDiscovery(base: string, roots: string[]): void {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 5000,
-      env: {
-        PATH: process.env.PATH ?? "/usr/bin:/bin",
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_OPTIONAL_LOCKS: "0",
-        GIT_TERMINAL_PROMPT: "0",
-      },
+      env: proxyEnv(),
     })
   } catch (e) {
     const err = (e as { stderr?: string }).stderr?.trim().split("\n")[0]

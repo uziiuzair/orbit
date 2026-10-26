@@ -1,0 +1,36 @@
+;; Orbit's second wall around every proxied command (exec.ts). The command policy
+;; (policy.ts) has already allowed the argv; this profile holds even if the policy is
+;; wrong about a program: nothing the agent runs may write a file, open a socket, or
+;; read Orbit's secrets.
+;;
+;; Parameters, passed by exec.ts with -D:
+;;   HOME        the user's home directory, realpath'd
+;;   ORBIT_HOME  Orbit's data directory (~/.orbit unless ORBIT_HOME is set), realpath'd
+;;
+;; Verified on macOS 26: git (log, status, diff, blame, for-each-ref, shortlog,
+;; ls-files), ls, cat, find, grep, wc, file, stat, du, head and tail all run under it.
+
+(version 1)
+(allow default)
+
+;; No network of any kind, localhost and unix sockets included.
+(deny network*)
+
+;; No writes. git opens /dev/null read-write at startup to sanitise its standard fds
+;; and exits 128 without it; writing to /dev/null stores nothing. /dev/dtracehelper
+;; was not needed by any tool, so it stays denied.
+(deny file-write*)
+(allow file-write-data (literal "/dev/null"))
+
+;; Reads that must fail even inside a root:
+;; - objects/info/alternates points git's object store at another repository, which
+;;   could sit outside the roots (the policy cannot see this file being followed).
+;; - Orbit's secrets and OAuth tokens (at ORBIT_HOME and at the default ~/.orbit, in
+;;   case the two differ), and SSH keys.
+(deny file-read*
+  (regex #"/objects/info/alternates$")
+  (literal (string-append (param "ORBIT_HOME") "/secrets.env"))
+  (subpath (string-append (param "ORBIT_HOME") "/tokens"))
+  (literal (string-append (param "HOME") "/.orbit/secrets.env"))
+  (subpath (string-append (param "HOME") "/.orbit/tokens"))
+  (subpath (string-append (param "HOME") "/.ssh")))
