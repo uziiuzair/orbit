@@ -58,7 +58,7 @@ function allowed(argv: string[], cwd = repo): string[] {
 
 const ORBIT_CONFIG = [
   "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "log.showSignature=false",
-  "-c", "core.hooksPath=/dev/null", "-c", "format.pretty=medium",
+  "-c", "core.hooksPath=/dev/null", "-c", "format.pretty=medium", "-c", "safe.bareRepository=explicit",
 ]
 // Orbit's prefix for a git command run in `top`'s repository.
 const gp = (top = repo) => ["git", ...ORBIT_CONFIG, `--work-tree=${top}`]
@@ -67,7 +67,7 @@ describe("git normalisation", () => {
   it("adds Orbit's config and work tree before the subcommand and diff guards after log", () => {
     expect(allowed(["git", "log", "--oneline", "-20"])).toEqual([
       "git", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "log.showSignature=false",
-      "-c", "core.hooksPath=/dev/null", "-c", "format.pretty=medium",
+      "-c", "core.hooksPath=/dev/null", "-c", "format.pretty=medium", "-c", "safe.bareRepository=explicit",
       `--work-tree=${repo}`,
       "log", "--no-ext-diff", "--no-textconv", "--oneline", "-20",
     ])
@@ -192,6 +192,33 @@ describe("repository state that points outside the roots", () => {
     const argv = allowed(["git", "ls-files", "-o"], wt)
     expect(argv).toContain(`--work-tree=${wt}`)
     expect(ls(argv)).not.toContain("secret.txt")
+  })
+
+  it("refuses a committed implicit bare repo whose commondir points outside", () => {
+    const foreign = join(outside, "bare-target")
+    execFileSync("git", ["init", "-q", foreign], { stdio: "ignore" })
+    const x = join(repo, "x")
+    mkdirSync(x)
+    writeFileSync(join(x, "HEAD"), "ref: refs/heads/master\n")
+    writeFileSync(join(x, "commondir"), join(foreign, ".git") + "\n")
+    try {
+      expect(refused(["git", "-C", "x", "log", "--all", "--oneline"])).toMatch(/repository/)
+      expect(refused(["git", "log", "--all", "--oneline"], x)).toMatch(/repository/)
+    } finally {
+      rmSync(x, { recursive: true, force: true })
+    }
+  })
+
+  it("still allows and runs git in a linked worktree inside the roots", () => {
+    const main = join(root, "wt-main")
+    const linked = join(root, "wt-linked")
+    execFileSync("git", ["init", "-q", main], { stdio: "ignore" })
+    const g = (...a: string[]) => execFileSync("git", ["-C", main, "-c", "user.name=T", "-c", "user.email=t@test", ...a], { stdio: "ignore" })
+    g("commit", "-q", "--allow-empty", "-m", "one")
+    g("worktree", "add", "-q", "-b", "side", linked)
+    const argv = allowed(["git", "log", "--oneline"], linked)
+    expect(argv).toContain(`--work-tree=${linked}`)
+    expect(execFileSync(argv[0]!, argv.slice(1), { cwd: linked, encoding: "utf8" })).toContain("one")
   })
 
   it("refuses a .git directory whose commondir points outside", () => {
@@ -342,6 +369,12 @@ describe("git refusals", () => {
     refused(["git", "reflog", "show", "expire"])
     refused(["git", "reflog", "--oneline", "delete"])
     refused(["git", "reflog", "-n", "1", "drop"])
+  })
+
+  it("refuses --pretty and --format with a separate value", () => {
+    expect(refused(["git", "log", "--pretty", "oneline"])).toMatch(/attach/)
+    expect(refused(["git", "log", "--format", "%h"])).toMatch(/attach/)
+    allowed(["git", "log", "--pretty", "--stat"])
   })
 
   it("path-checks a separate git option value, in case git does not consume it", () => {

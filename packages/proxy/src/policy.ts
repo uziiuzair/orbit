@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 
@@ -417,13 +418,16 @@ const GIT: Record<string, GitSub> = {
 //   still runs. Those two subcommands get `--no-sort` instead, which drops the config
 //   keys and still honours an agent's own (checked) --sort after it;
 // - core.hooksPath: commands that refresh the index fire post-index-change.
+// - safe.bareRepository=explicit: without it, a committed directory holding HEAD and a
+//   commondir is an implicit bare repo whose refs and objects can come from a repo
+//   outside the roots. Linked worktrees are unaffected.
 // core.worktree cannot be overridden with -c (git reads it from the repo during setup),
 // so checkGit passes --work-tree=<repository top> instead; verified to override it.
 const REFLOG_WRITES = ["expire", "delete", "drop", "write"]
 
 const GIT_PREFIX = [
   "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "log.showSignature=false",
-  "-c", "core.hooksPath=/dev/null", "-c", "format.pretty=medium",
+  "-c", "core.hooksPath=/dev/null", "-c", "format.pretty=medium", "-c", "safe.bareRepository=explicit",
 ]
 
 const BUILTIN_PRETTY = new Set(["oneline", "short", "medium", "full", "fuller", "reference", "raw", "email", "mboxrd"])
@@ -491,9 +495,18 @@ function checkGit(args: string[], ctx: Ctx, subcommands: string[]): string[] {
   if (sub === "tag" && !has(p, "-l", "--list")) refuse("git tag is allowed only for listing: add --list (or -l)")
   if (sub === "branch" && p.positionals.length > 0 && !has(p, "-l", "--list"))
     refuse(`git branch with a name creates a branch; to filter, use git branch --list "${p.positionals[0]}"`)
+  // `--pretty oneline` is parsed by git as --pretty plus a revision named oneline, and
+  // --format needs its value: both must be attached so checkFormat sees the value.
+  const end = rest.indexOf("--")
+  for (const [k, a] of (end === -1 ? rest : rest.slice(0, end)).entries()) {
+    const next = rest[k + 1]
+    if (a === "--format" || (a === "--pretty" && next !== undefined && next !== "--" && !next.startsWith("-")))
+      refuse(`git: attach the value to ${a} as ${a}=VALUE`)
+  }
   for (const o of p.opts) checkFormat(o)
   for (const a of [...p.positionals, ...p.afterDashDash]) checkPath(a, sub_ctx)
   const top = checkRepo(base, ctx.roots)
+  checkDiscovery(base, ctx.roots)
 
   return [...GIT_PREFIX, `--work-tree=${top}`, ...globals, sub, ...(sc.guards ?? []), ...head, ...rest]
 }
@@ -528,6 +541,38 @@ function checkRepo(base: string, roots: string[]): string {
     if (dirname(dir) === dir) break
   }
   refuse("git: no repository found inside the venture's folders at this cwd")
+}
+
+// The static walk above can disagree with git's own discovery (implicit bare repos,
+// config Orbit does not parse), so git is asked directly, with Orbit's prefix and a
+// config-free environment, where its git dir and common dir are; both must resolve
+// inside the roots. A git that cannot find a repository here is a refusal.
+function checkDiscovery(base: string, roots: string[]): void {
+  let out: string
+  try {
+    out = execFileSync("git", [...GIT_PREFIX, "rev-parse", "--absolute-git-dir", "--git-common-dir"], {
+      cwd: base,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5000,
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_OPTIONAL_LOCKS: "0",
+        GIT_TERMINAL_PROMPT: "0",
+      },
+    })
+  } catch (e) {
+    const err = (e as { stderr?: string }).stderr?.trim().split("\n")[0]
+    refuse(`git: no usable repository at this cwd${err ? ` (${err})` : ""}`)
+  }
+  const [gitDir, commonDir] = out.split("\n")
+  if (!gitDir || !commonDir) refuse("git: could not determine the repository at this cwd")
+  for (const [what, d] of [["git directory", gitDir], ["common git directory", commonDir]] as const) {
+    if (!contained(realOrRefuse(resolve(base, d)), roots))
+      refuse(`git: the repository's ${what} is outside the venture's folders, so git cannot be run here`)
+  }
 }
 
 function checkCommondir(gitdir: string, roots: string[], outside: (what: string) => never): void {
