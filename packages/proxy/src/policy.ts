@@ -166,6 +166,17 @@ function checkPath(arg: string, ctx: Ctx, base = ctx.base): string {
 // A separate value that starts with "-" is refused (except `pattern`), because if this
 // table were wrong about an option's arity the program would read that token as an
 // option of its own.
+//
+// Arity mismatches are the main way a table like this goes wrong: BSD grep's
+// `--context` takes its value only when attached, so `--context 9z /outside/file` made
+// `9z` the pattern and read the file. Two rules close that class:
+// - Outside git, a long option's value must be attached (`--opt=VALUE`). getopt_long
+//   and clap both accept that form for required and optional values alike, so the
+//   separate token is never consumed on a guess. Short options do consume the next
+//   token; each short value option below was checked against the real tool.
+// - In git, a separate value is also resolved as a path, so if git did not consume it
+//   (an optional value misfiled as required), the token it reads as a positional is
+//   still contained.
 
 type Kind = "flag" | "value" | "pattern" | "num" | "path" | "optional" | "lastarg"
 type Spec = Record<string, Kind>
@@ -191,6 +202,8 @@ type Mode = {
   permute: boolean
   // `-20` as a count (git log, head, tail).
   count?: boolean
+  // git: long values may be separate, and a separate value is also path-checked.
+  git?: boolean
 }
 
 const NUM = /^[+-]?\d+[a-zA-Z]?$/
@@ -203,7 +216,7 @@ function parseArgs(prog: string, args: string[], sp: Spec, mode: Mode, ctx: Ctx)
     if (separate && value.startsWith("-") && kind !== "pattern" && !(kind === "num" && NUM.test(value)))
       refuse(`${prog}: value "${value}" for "${name}" looks like an option; attach it as ${name.startsWith("--") ? `${name}=VALUE` : `${name}VALUE`}`)
     if (kind === "num" && !NUM.test(value)) refuse(`${prog}: option "${name}" takes a number, got "${value}"`)
-    if (kind === "path") checkPath(value, ctx)
+    if (kind === "path" || (mode.git && separate && kind !== "pattern")) checkPath(value, ctx)
     out.opts.push({ name, value })
   }
 
@@ -236,6 +249,8 @@ function parseArgs(prog: string, args: string[], sp: Spec, mode: Mode, ctx: Ctx)
         out.opts.push({ name, value: attached })
       } else if (attached !== undefined) {
         take(name, kind, attached, false)
+      } else if (!mode.git) {
+        refuse(`${prog}: attach the value to "${name}" as ${name}=VALUE`)
       } else if (kind === "lastarg" && i === args.length - 1) {
         out.opts.push({ name })
       } else {
@@ -340,7 +355,7 @@ const GIT: Record<string, GitSub> = {
   show: { spec: LOG, guards: DIFF_GUARDS },
   diff: { spec: { ...DIFF, ...spec("--cached --staged --merge-base -0 -1 -2 -3 --base --ours --theirs") }, guards: DIFF_GUARDS },
   status: {
-    spec: spec(`-s --short -b --branch --show-stash --porcelain=? --long -v --verbose -u=? --untracked-files=?
+    spec: spec(`-s --short -b --branch --show-stash --porcelain=? --long -u=? --untracked-files=?
       --ignore-submodules=? --ignored=? -z --column=? --no-column --ahead-behind --no-ahead-behind --renames
       --no-renames --find-renames=?`),
   },
@@ -349,6 +364,7 @@ const GIT: Record<string, GitSub> = {
     spec: spec(`-a --all -r --remotes -v --verbose -l --list --contains=^ --no-contains=^ --merged=^ --no-merged=^
       --points-at= --sort= --format= --show-current --color=? --no-color --column=? --no-column -i --ignore-case
       --abbrev=? --no-abbrev --omit-empty -q --quiet`),
+    guards: ["--no-sort"],
   },
   worktree: { spec: spec("--porcelain -v --verbose -z --expire=") },
   "rev-list": {
@@ -382,18 +398,50 @@ const GIT: Record<string, GitSub> = {
   shortlog: { spec: { ...REV, ...spec("-n --numbered -s --summary -e --email -c --committer -w=? --group=") }, count: true },
   describe: {
     spec: spec(`--all --tags --contains --abbrev=? --candidates=# --exact-match --debug --long --match= --exclude=
-      --always --first-parent --dirty=? --broken=?`),
+      --always --first-parent`),
   },
   tag: {
     spec: spec(`-l --list -n=? --contains=^ --no-contains=^ --merged=^ --no-merged=^ --points-at=^ --sort= --format=
       -i --ignore-case --column=? --no-column --color=? --omit-empty`),
+    guards: ["--no-sort"],
   },
   // reflog shows log output; diff options are left out because nothing guards its diffs.
   reflog: { spec: REV, count: true },
 }
 
-// log.showSignature in a repo's config would make log and show run gpg.program.
-const GIT_PREFIX = ["-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "log.showSignature=false"]
+// Each of these neutralises a repo-config key that would otherwise run a program from
+// an agent-chosen read (all verified with a marker-file helper):
+// - log.showSignature and format.pretty (a default %G? format) make log and show run
+//   gpg.program. branch.sort and tag.sort (sorting by signature) do the same for branch
+//   and tag, but they are multi-valued: `-c branch.sort=refname` only adds a key and gpg
+//   still runs. Those two subcommands get `--no-sort` instead, which drops the config
+//   keys and still honours an agent's own (checked) --sort after it;
+// - core.hooksPath: commands that refresh the index fire post-index-change.
+// core.worktree cannot be overridden with -c (git reads it from the repo during setup),
+// so checkGit passes --work-tree=<repository top> instead; verified to override it.
+const REFLOG_WRITES = ["expire", "delete", "drop", "write"]
+
+const GIT_PREFIX = [
+  "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "log.showSignature=false",
+  "-c", "core.hooksPath=/dev/null", "-c", "format.pretty=medium",
+]
+
+const BUILTIN_PRETTY = new Set(["oneline", "short", "medium", "full", "fuller", "reference", "raw", "email", "mboxrd"])
+
+// Format and sort values: a user-defined pretty alias (pretty.<name> in repo config) can
+// hide %G?, so only builtin names and inline formats are accepted; anything that names a
+// signature or %G makes git run gpg.program.
+function checkFormat(o: { name: string; value?: string }): void {
+  const v = o.value
+  if (v === undefined) return
+  if (o.name === "--format" || o.name === "--pretty") {
+    if (!BUILTIN_PRETTY.has(v) && !/^t?format:/.test(v) && !v.includes("%"))
+      refuse(`git: ${o.name}=${v} is not allowed; use a builtin format (${[...BUILTIN_PRETTY].join(", ")}) or an inline one such as --format=%h %s`)
+  } else if (o.name !== "--sort") {
+    return
+  }
+  if (/signature/i.test(v) || v.includes("%G")) refuse(`git: ${o.name} values naming signatures or %G make git run gpg, which is not allowed`)
+}
 
 function checkGit(args: string[], ctx: Ctx, subcommands: string[]): string[] {
   const globals: string[] = []
@@ -431,32 +479,34 @@ function checkGit(args: string[], ctx: Ctx, subcommands: string[]): string[] {
     if (rest[0] === "show" || rest[0] === "exists") {
       head = [rest[0]]
       rest = rest.slice(1)
-    } else if (rest[0] && ["expire", "delete", "drop", "write"].includes(rest[0])) {
-      refuse(`git reflog ${rest[0]} writes; only \`git reflog [show]\` is allowed`)
     }
+    // Refused anywhere, not only first, rather than relying on git's own parser.
+    const write = rest.find((a) => REFLOG_WRITES.includes(a))
+    if (write) refuse(`git reflog ${write} writes; only \`git reflog [show]\` is allowed`)
   }
 
   const sub_ctx = { ...ctx, base }
-  const p = parseArgs(`git ${sub}`, rest, sc.spec, { permute: true, count: sc.count }, sub_ctx)
+  const p = parseArgs(`git ${sub}`, rest, sc.spec, { permute: true, count: sc.count, git: true }, sub_ctx)
 
   if (sub === "tag" && !has(p, "-l", "--list")) refuse("git tag is allowed only for listing: add --list (or -l)")
   if (sub === "branch" && p.positionals.length > 0 && !has(p, "-l", "--list"))
     refuse(`git branch with a name creates a branch; to filter, use git branch --list "${p.positionals[0]}"`)
-  for (const o of p.opts) {
-    if ((o.name === "--format" || o.name === "--pretty") && o.value && /%G|%\(signature/.test(o.value))
-      refuse(`git: format placeholders %G and %(signature) make git run gpg, which is not allowed`)
-  }
+  for (const o of p.opts) checkFormat(o)
   for (const a of [...p.positionals, ...p.afterDashDash]) checkPath(a, sub_ctx)
-  checkRepo(base, ctx.roots)
+  const top = checkRepo(base, ctx.roots)
 
-  return [...GIT_PREFIX, ...globals, sub, ...(sc.guards ?? []), ...head, ...rest]
+  return [...GIT_PREFIX, `--work-tree=${top}`, ...globals, sub, ...(sc.guards ?? []), ...head, ...rest]
 }
 
 // git discovers its repository by walking up from the cwd. The first .git it meets on
 // that walk is the repository it uses (or a deeper bare repo, which is then inside it),
-// so that .git, and for a linked worktree the gitdir and common dir it points at, must
-// be inside the roots.
-function checkRepo(base: string, roots: string[]): void {
+// so that .git, the gitdir a .git file points at, and any commondir (which a .git
+// directory can carry too, redirecting refs and objects to another repo) must be
+// inside the roots. Returns the directory holding .git: the working tree top that
+// Orbit passes as --work-tree, overriding any core.worktree in the repo's config.
+// objects/info/alternates can still point object reads elsewhere; that is left to the
+// sandbox's read rules (Task 11).
+function checkRepo(base: string, roots: string[]): string {
   const outside = (what: string) => refuse(`git: the repository's ${what} is outside the venture's folders, so git cannot be run here`)
   for (let dir = base; contained(dir, roots); dir = dirname(dir)) {
     const dotgit = join(dir, ".git")
@@ -467,20 +517,24 @@ function checkRepo(base: string, roots: string[]): void {
         if (!m) refuse(`git: ${dotgit} is not a gitdir pointer`)
         const gitdir = realOrRefuse(resolve(dir, m[1]!))
         if (!contained(gitdir, roots)) outside("git directory")
-        const commondir = join(gitdir, "commondir")
-        if (lstatSync(commondir, { throwIfNoEntry: false })) {
-          const common = realOrRefuse(resolve(gitdir, readFileSync(commondir, "utf8").trim()))
-          if (!contained(common, roots)) outside("common git directory")
-        }
-        return
+        checkCommondir(gitdir, roots, outside)
+        return dir
       }
       const real = realOrRefuse(dotgit)
       if (!contained(real, roots)) outside("git directory")
-      return
+      checkCommondir(real, roots, outside)
+      return dir
     }
     if (dirname(dir) === dir) break
   }
   refuse("git: no repository found inside the venture's folders at this cwd")
+}
+
+function checkCommondir(gitdir: string, roots: string[], outside: (what: string) => never): void {
+  const commondir = join(gitdir, "commondir")
+  if (!lstatSync(commondir, { throwIfNoEntry: false })) return
+  const common = realOrRefuse(resolve(gitdir, readFileSync(commondir, "utf8").trim()))
+  if (!contained(common, roots)) outside("common git directory")
 }
 
 function realOrRefuse(p: string): string {
@@ -553,7 +607,7 @@ const GREP = spec(`
   -L --files-without-match -n --line-number -h --no-filename -H -o --only-matching -q --quiet --silent
   -s --no-messages -r --recursive -E --extended-regexp -F --fixed-strings -G --basic-regexp -I -a --text
   -b --byte-offset -U --binary --null --line-buffered
-  -e=~ --regexp=~ -f=/ --file=/ -A=# -B=# -C=# --after-context=# --before-context=# --context=#
+  -e=~ --regexp=~ -f=/ --file=/ -A=# -B=# -C=# --after-context=# --before-context=# --context=?
   -m=# --max-count=# --include= --exclude= --exclude-dir= --include-dir= --color=? --colour=?
   --label= --binary-files=
 `)

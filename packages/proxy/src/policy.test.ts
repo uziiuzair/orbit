@@ -56,49 +56,67 @@ function allowed(argv: string[], cwd = repo): string[] {
   return v.argv
 }
 
-const GIT_PREFIX = ["git", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "log.showSignature=false"]
+const ORBIT_CONFIG = [
+  "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "log.showSignature=false",
+  "-c", "core.hooksPath=/dev/null", "-c", "format.pretty=medium",
+]
+// Orbit's prefix for a git command run in `top`'s repository.
+const gp = (top = repo) => ["git", ...ORBIT_CONFIG, `--work-tree=${top}`]
 
 describe("git normalisation", () => {
-  it("adds Orbit's config before the subcommand and diff guards after log", () => {
+  it("adds Orbit's config and work tree before the subcommand and diff guards after log", () => {
     expect(allowed(["git", "log", "--oneline", "-20"])).toEqual([
       "git", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "log.showSignature=false",
+      "-c", "core.hooksPath=/dev/null", "-c", "format.pretty=medium",
+      `--work-tree=${repo}`,
       "log", "--no-ext-diff", "--no-textconv", "--oneline", "-20",
     ])
   })
 
+  it("passes the repository top as the work tree from a subdirectory", () => {
+    expect(allowed(["git", "status"], join(repo, "src"))).toEqual([...gp(), "status"])
+  })
+
   it("adds the diff guards to show and diff", () => {
-    expect(allowed(["git", "show", "HEAD"])).toEqual([...GIT_PREFIX, "show", "--no-ext-diff", "--no-textconv", "HEAD"])
-    expect(allowed(["git", "diff", "main..feat", "--stat"])).toEqual([...GIT_PREFIX, "diff", "--no-ext-diff", "--no-textconv", "main..feat", "--stat"])
+    expect(allowed(["git", "show", "HEAD"])).toEqual([...gp(), "show", "--no-ext-diff", "--no-textconv", "HEAD"])
+    expect(allowed(["git", "diff", "main..feat", "--stat"])).toEqual([...gp(), "diff", "--no-ext-diff", "--no-textconv", "main..feat", "--stat"])
   })
 
   it("adds --no-textconv to blame, which runs textconv filters by default", () => {
-    expect(allowed(["git", "blame", "src/a.ts"])).toEqual([...GIT_PREFIX, "blame", "--no-textconv", "src/a.ts"])
+    expect(allowed(["git", "blame", "src/a.ts"])).toEqual([...gp(), "blame", "--no-textconv", "src/a.ts"])
   })
 
   it("adds nothing after subcommands that never diff", () => {
-    expect(allowed(["git", "status", "--short"])).toEqual([...GIT_PREFIX, "status", "--short"])
-    expect(allowed(["git", "rev-parse", "HEAD~3"])).toEqual([...GIT_PREFIX, "rev-parse", "HEAD~3"])
+    expect(allowed(["git", "status", "--short"])).toEqual([...gp(), "status", "--short"])
+    expect(allowed(["git", "rev-parse", "HEAD~3"])).toEqual([...gp(), "rev-parse", "HEAD~3"])
   })
 
   it("keeps the words of a two-word subcommand", () => {
-    expect(allowed(["git", "worktree", "list", "--porcelain"])).toEqual([...GIT_PREFIX, "worktree", "list", "--porcelain"])
-    expect(allowed(["git", "reflog", "show", "main"])).toEqual([...GIT_PREFIX, "reflog", "show", "main"])
+    expect(allowed(["git", "worktree", "list", "--porcelain"])).toEqual([...gp(), "worktree", "list", "--porcelain"])
+    expect(allowed(["git", "reflog", "show", "main"])).toEqual([...gp(), "reflog", "show", "main"])
+  })
+
+  it("adds --no-sort to branch and tag, ahead of the agent's own options", () => {
+    expect(allowed(["git", "branch", "-a"])).toEqual([...gp(), "branch", "--no-sort", "-a"])
+    expect(allowed(["git", "tag", "-l", "--sort=-creatordate"])).toEqual([...gp(), "tag", "--no-sort", "-l", "--sort=-creatordate"])
   })
 
   it("keeps an agent -C inside the roots after Orbit's flags", () => {
-    expect(allowed(["git", "-C", "src", "status"])).toEqual([...GIT_PREFIX, "-C", "src", "status"])
+    expect(allowed(["git", "-C", "src", "status"])).toEqual([...gp(), "-C", "src", "status"])
   })
 })
 
-describe("repo config log.showSignature", () => {
-  // A repo whose config says log.showSignature=true and whose gpg.program is a fake that
-  // leaves a marker file. Running Orbit's normalised argv must never create the marker.
+describe("repo config that would run programs", () => {
+  // A repo whose gpg.program is a fake that leaves a marker file, with a signed commit
+  // and a signed tag. Each test sets one hostile config key, first proves that plain git
+  // runs the helper, then that Orbit's normalised argv does not.
   let sig: string
   let marker: string
+  const g = (...a: string[]) => execFileSync("git", ["-C", sig, ...a], { stdio: "ignore" })
 
   beforeAll(() => {
     sig = join(root, "signed")
-    marker = join(base, "gpg-ran")
+    marker = join(base, "helper-ran")
     const fake = join(base, "fake-gpg.sh")
     writeFileSync(
       fake,
@@ -106,29 +124,83 @@ describe("repo config log.showSignature", () => {
         `printf -- "-----BEGIN PGP SIGNATURE-----\\n\\nx\\n-----END PGP SIGNATURE-----\\n"\n`,
     )
     chmodSync(fake, 0o755)
-    const g = (...a: string[]) => execFileSync("git", ["-C", sig, ...a], { stdio: "ignore" })
     execFileSync("git", ["init", "-q", sig], { stdio: "ignore" })
     g("config", "user.name", "T")
     g("config", "user.email", "t@test")
     g("config", "gpg.program", fake)
     g("config", "user.signingkey", "x")
-    g("commit", "-q", "--allow-empty", "-S", "-m", "signed")
-    g("config", "log.showSignature", "true")
-    rmSync(marker, { force: true })
+    writeFileSync(join(sig, "f.txt"), "f\n")
+    g("add", "f.txt")
+    g("commit", "-q", "-S", "-m", "signed")
+    g("tag", "-s", "-m", "t", "t2")
+    const hook = join(sig, ".git", "hooks", "post-index-change")
+    writeFileSync(hook, `#!/bin/sh\ntouch "${marker}"\n`)
+    chmodSync(hook, 0o755)
   })
 
   const run = (argv: string[]) => {
     rmSync(marker, { force: true })
-    execFileSync(argv[0]!, argv.slice(1), { cwd: sig, stdio: "ignore" })
+    execFileSync(argv[0]!, argv.slice(1), { cwd: sig, stdio: "ignore", env: { ...process.env, GIT_OPTIONAL_LOCKS: "1" } })
     return existsSync(marker)
   }
 
-  it("runs gpg without Orbit's prefix, proving the fixture works", () => {
-    expect(run(["git", "log", "-1"])).toBe(true)
+  const cases: [string, string, string[]][] = [
+    ["log.showSignature", "true", ["git", "log", "-1"]],
+    ["log.showSignature", "true", ["git", "show", "HEAD"]],
+    ["format.pretty", "format:%G?", ["git", "log", "-1"]],
+    ["format.pretty", "format:%G?", ["git", "show", "HEAD"]],
+    ["branch.sort", "signature", ["git", "branch"]],
+    ["tag.sort", "*signature", ["git", "tag", "-l"]],
+  ]
+  it.each(cases)("%s=%s does not make %j run gpg", (key, value, argv) => {
+    g("config", key, value)
+    try {
+      expect(run(argv)).toBe(true)
+      expect(run(allowed(argv, sig))).toBe(false)
+    } finally {
+      g("config", "--unset", key)
+    }
   })
 
-  it.each([[["git", "log", "-1"]], [["git", "show", "HEAD"]]])("does not run gpg for %j", (argv) => {
-    expect(run(allowed(argv, sig))).toBe(false)
+  it("index refreshes do not fire repo hooks", () => {
+    const touch = () => writeFileSync(join(sig, "f.txt"), "f\n")
+    touch()
+    expect(run(["git", "status"])).toBe(true)
+    touch()
+    expect(run(allowed(["git", "status"], sig))).toBe(false)
+  })
+
+  it("refuses a pretty alias, which repo config could define with %G?", () => {
+    g("config", "pretty.x", "format:%G?")
+    try {
+      expect(refused(["git", "log", "--pretty=x"], sig)).toMatch(/builtin format/)
+    } finally {
+      g("config", "--unset", "pretty.x")
+    }
+    allowed(["git", "log", "--pretty=oneline"], sig)
+    allowed(["git", "log", "--pretty=format:%h"], sig)
+  })
+})
+
+describe("repository state that points outside the roots", () => {
+  it("overrides core.worktree so outside files are never listed", () => {
+    const wt = join(root, "wt-repo")
+    execFileSync("git", ["init", "-q", wt], { stdio: "ignore" })
+    execFileSync("git", ["-C", wt, "config", "core.worktree", outside], { stdio: "ignore" })
+    const ls = (argv: string[]) => execFileSync(argv[0]!, argv.slice(1), { cwd: wt, encoding: "utf8" })
+    expect(ls(["git", "ls-files", "-o"])).toContain("secret.txt")
+    const argv = allowed(["git", "ls-files", "-o"], wt)
+    expect(argv).toContain(`--work-tree=${wt}`)
+    expect(ls(argv)).not.toContain("secret.txt")
+  })
+
+  it("refuses a .git directory whose commondir points outside", () => {
+    const foreign = join(outside, "foreign")
+    execFileSync("git", ["init", "-q", foreign], { stdio: "ignore" })
+    const cd = join(root, "cd-repo")
+    execFileSync("git", ["init", "-q", cd], { stdio: "ignore" })
+    writeFileSync(join(cd, ".git", "commondir"), join(foreign, ".git") + "\n")
+    expect(refused(["git", "log", "--all", "-p"], cd)).toMatch(/common git directory/)
   })
 })
 
@@ -242,6 +314,40 @@ describe("git refusals", () => {
     expect(refused(["git", "for-each-ref", "--format=%(signature)"])).toMatch(/gpg/)
   })
 
+  it.each([
+    [["git", "for-each-ref", "--format=%(*signature)"]],
+    [["git", "tag", "-l", "--format=%(*signature)", "t2"]],
+    [["git", "for-each-ref", "--format=%(signature:grade)"]],
+    [["git", "for-each-ref", "--sort=signature"]],
+    [["git", "branch", "--sort=signature"]],
+    [["git", "tag", "-l", "--sort=signature"]],
+    [["git", "tag", "-l", "--sort=*signature"]],
+    [["git", "for-each-ref", "--sort=signature:grade"]],
+    [["git", "log", "--pretty=format:%GK"]],
+  ])("refuses signature formats and sorts %j", (argv) => {
+    expect(refused(argv)).toMatch(/gpg/)
+  })
+
+  it("refuses status -v, which renders textconv diffs", () => {
+    expect(refused(["git", "status", "-v"])).toMatch(/not allowed/)
+    expect(refused(["git", "status", "--verbose"])).toMatch(/not allowed/)
+  })
+
+  it("refuses describe --dirty and --broken, which write the index", () => {
+    expect(refused(["git", "describe", "--dirty"])).toMatch(/not allowed/)
+    expect(refused(["git", "describe", "--broken"])).toMatch(/not allowed/)
+  })
+
+  it("refuses a reflog write word anywhere in the arguments", () => {
+    refused(["git", "reflog", "show", "expire"])
+    refused(["git", "reflog", "--oneline", "delete"])
+    refused(["git", "reflog", "-n", "1", "drop"])
+  })
+
+  it("path-checks a separate git option value, in case git does not consume it", () => {
+    expect(refused(["git", "log", "--since", outside])).toMatch(/outside/)
+  })
+
   it("refuses an option value that looks like another option", () => {
     refused(["git", "log", "--date", "--output=x"])
     refused(["head", "-n", "--x", "src/a.ts"])
@@ -298,6 +404,20 @@ describe("programs", () => {
     [["grep", "-e", "-v", "src/a.ts"]],
   ])("allows %j", (argv) => {
     allowed(argv)
+  })
+
+  it("refuses grep --context with a separate value, which BSD grep reads as the pattern", () => {
+    refused(["grep", "-v", "--context", "9z", join(outside, "secret.txt")])
+    allowed(["grep", "-v", "--context=2", "x", "src/a.ts"])
+  })
+
+  it.each([
+    [["grep", "--regexp", "x", "/etc/hosts"]],
+    [["grep", "--max-count", "1", "x", "src/a.ts"]],
+    [["rg", "--glob", "*.ts", "x"]],
+    [["rg", "--max-depth", "1", "x"]],
+  ])("refuses a separate long-option value outside git: %j", (argv) => {
+    expect(refused(argv)).toMatch(/attach/)
   })
 
   it("adds --no-config to rg so no config file can add options", () => {
