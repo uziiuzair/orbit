@@ -6,6 +6,7 @@
   "bin": { "orbit": "./src/cli.ts" },
   "dependencies": {
     "@orbit/attribute": "workspace:*",
+    "@orbit/collectors": "workspace:*",
     "@orbit/daemon": "workspace:*",
     "@orbit/db": "workspace:*",
     "commander": "^14.0.1"

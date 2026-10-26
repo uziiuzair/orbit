@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process"
 import { Command } from "commander"
 import { open, utcDate } from "@orbit/db"
+import { connectGa, readSecret } from "@orbit/collectors"
 import { loadConfig, runAll, runStage, STAGES, startDaemon, type Stage } from "@orbit/daemon"
 import { doctor } from "./doctor.ts"
 import { init } from "./init.ts"
@@ -67,4 +68,39 @@ program
     execFileSync("open", [`http://127.0.0.1:${loadConfig().port}`])
   })
 
-program.parse()
+const connect = program.command("connect").description("sign in to an external source")
+
+connect
+  .command("ga")
+  .description("connect Google Analytics (read-only) with a Desktop app OAuth client")
+  .action(async () => {
+    const clientId = readSecret("ORBIT_GA_CLIENT_ID")
+    const clientSecret = readSecret("ORBIT_GA_CLIENT_SECRET")
+    if (!clientId || !clientSecret) {
+      console.log(
+        [
+          "Missing ORBIT_GA_CLIENT_ID or ORBIT_GA_CLIENT_SECRET in ~/.orbit/secrets.env.",
+          "Create them once:",
+          "  1. In Google Cloud Console, enable the Google Analytics Data API for a project.",
+          "  2. APIs & Services > Credentials > Create credentials > OAuth client ID, type \"Desktop app\".",
+          "  3. Add to ~/.orbit/secrets.env (chmod 600):",
+          "       ORBIT_GA_CLIENT_ID=<client id>",
+          "       ORBIT_GA_CLIENT_SECRET=<client secret>",
+          "  4. Run `orbit connect ga` again.",
+        ].join("\n"),
+      )
+      process.exitCode = 1
+      return
+    }
+    const token = await connectGa({
+      clientId,
+      clientSecret,
+      open: (url) => {
+        console.log(`Opening your browser. If nothing opens, visit:\n${url}`)
+        execFileSync("open", [url])
+      },
+    })
+    console.log(`connected Google Analytics (account ${token.account})`)
+  })
+
+program.parseAsync()

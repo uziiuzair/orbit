@@ -90,6 +90,9 @@ importers:
       '@orbit/attribute':
         specifier: workspace:*
         version: link:../attribute
+      '@orbit/collectors':
+        specifier: workspace:*
+        version: link:../collectors
       '@orbit/daemon':
         specifier: workspace:*
         version: link:../daemon
