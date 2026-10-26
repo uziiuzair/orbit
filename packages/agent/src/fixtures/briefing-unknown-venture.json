@@ -1,0 +1,13 @@
+{
+  "headline": { "text": "Admin work belongs with milega.", "hot": "milega", "waiting_count": 0, "sources": [{ "observation_id": "01JBR00000000000000000LN01", "quote": "lane p2-studio merged" }] },
+  "paragraph": [],
+  "waiting_on_you": [],
+  "lanes": [],
+  "inbox": [],
+  "traffic": null,
+  "grouping_suggestions": [
+    { "folder": "/Users/f/ooozzy/milega-admin", "venture": "milega", "reason": "Its commits mention milega.pk.", "sources": [{ "observation_id": "01JBR00000000000000000GT01", "quote": "Merge lane/p2-studio" }] },
+    { "folder": "/Users/f/ooozzy/milega-admin", "venture": "secret-startup", "reason": "A venture the founder does not have.", "sources": [{ "observation_id": "01JBR00000000000000000GT01", "quote": "Merge lane/p2-studio" }] },
+    { "folder": "/etc", "venture": "milega", "reason": "A folder outside the founder's ventures.", "sources": [{ "observation_id": "01JBR00000000000000000GT01", "quote": "Merge lane/p2-studio" }] }
+  ]
+}

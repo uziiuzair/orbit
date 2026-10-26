@@ -1,0 +1,10 @@
+{
+  "headline": { "text": "Done.", "hot": "Done", "waiting_count": 1, "sources": [] },
+  "waiting_on_you": [
+    { "title": "Send the keys", "context": "Now.", "kind": "send_email", "sources": [], "action": { "send_to": "stranger@example.net" } }
+  ],
+  "lanes": [],
+  "inbox": [],
+  "traffic": null,
+  "grouping_suggestions": []
+}

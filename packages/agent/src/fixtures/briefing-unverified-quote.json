@@ -1,0 +1,19 @@
+{
+  "headline": { "text": "You are taking milega.pk to launch.", "hot": "milega.pk to launch", "waiting_count": 1, "sources": [{ "observation_id": "01JBR00000000000000000GT01", "quote": "pages went from 3 s to 0.2 s" }] },
+  "paragraph": [
+    { "text": "An investor asked for the signed term sheet.", "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "Can you send the signed term sheet by Friday?" }] },
+    { "text": "The investor wants it by Monday.", "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "send the signed term sheet by Monday" }] },
+    { "text": "The term sheet is due.", "sources": [
+      { "observation_id": "01JBR00000000000000000ML01", "quote": "term" },
+      { "observation_id": "01JBR00000000000000000ML01", "quote": "CAN YOU SEND THE SIGNED" },
+      { "observation_id": "01JBR00000000000000000ML01", "quote": "[obs:01JBR00000000000000000ML01] Subject: Term sheet" }
+    ] }
+  ],
+  "waiting_on_you": [
+    { "title": "Sign the term sheet", "context": "Due Friday.", "kind": "decide", "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "the term sheet is attached" }] }
+  ],
+  "lanes": [],
+  "inbox": [],
+  "traffic": null,
+  "grouping_suggestions": []
+}

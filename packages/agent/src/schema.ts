@@ -1,0 +1,81 @@
+import { z } from "zod"
+
+// The briefing the agent returns. Every sentence carries sources, and every source names
+// a recorded observation and quotes it verbatim, so code can check the claim against
+// what was actually read (validate.ts). The shape stays flat and strict on purpose: it is
+// handed to Claude Code as --json-schema, which wants additionalProperties false
+// everywhere, no recursion, no numeric bounds, and no unions beyond null.
+
+export const Source = z.strictObject({
+  observation_id: z.string().describe("id from the [obs:<id>] prefix of a tool result"),
+  quote: z.string().describe("verbatim text copied from that tool result, without the [obs:<id>] prefix"),
+})
+
+const sources = z.array(Source)
+
+export const WaitingKind = z.enum(["decide", "approve", "push", "reply", "risk"])
+
+export const Briefing = z.strictObject({
+  headline: z.strictObject({
+    text: z.string().describe("one sentence on where the venture stands"),
+    hot: z.string().describe("the phrase inside text to emphasise, copied exactly from text"),
+    waiting_count: z.number().describe("ignored: code recounts waiting_on_you"),
+    sources,
+  }),
+  paragraph: z.array(z.strictObject({ text: z.string(), sources })),
+  waiting_on_you: z.array(
+    z.strictObject({
+      title: z.string(),
+      context: z.string(),
+      kind: WaitingKind,
+      sources,
+    }),
+  ),
+  lanes: z.array(
+    z.strictObject({
+      lane_id: z.string().describe("one of the lane ids code supplied"),
+      headline: z.string(),
+      story: z.string(),
+      waiting: z.string().optional(),
+      sources,
+    }),
+  ),
+  inbox: z.array(
+    z.strictObject({
+      thread_id: z.string().describe("a Gmail thread id seen in a recorded Gmail observation"),
+      why: z.string(),
+      sources,
+    }),
+  ),
+  traffic: z.strictObject({ text: z.string(), sources }).nullable(),
+  grouping_suggestions: z.array(
+    z.strictObject({
+      folder: z.string(),
+      venture: z.string(),
+      reason: z.string(),
+      sources,
+    }),
+  ),
+})
+
+export type RawBriefing = z.infer<typeof Briefing>
+
+export const briefingJsonSchema: object = z.toJSONSchema(Briefing)
+
+export interface ValidSource {
+  observation_id: string
+  quote: string
+  verified: boolean
+}
+
+// The briefing after validation: same shape, every source carrying whether its quote was
+// found in the recorded output.
+type WithValidSources<T> = T extends { observation_id: string; quote: string }
+  ? ValidSource
+  : T extends Array<infer U>
+    ? Array<WithValidSources<U>>
+    : T extends object
+      ? { [K in keyof T]: WithValidSources<T[K]> }
+      : T
+
+export type ValidBriefing = WithValidSources<RawBriefing>

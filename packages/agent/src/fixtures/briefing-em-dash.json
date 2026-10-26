@@ -1,0 +1,19 @@
+{
+  "headline": { "text": "You are taking milega.pk to launch — and three things wait on you.", "hot": "milega.pk to launch", "waiting_count": 3, "sources": [{ "observation_id": "01JBR00000000000000000GT01", "quote": "pages from about 3 s to 1.2 s" }] },
+  "paragraph": [
+    { "text": "Speed—pages went from about 3 s to 1.2 s – a big win.", "sources": [{ "observation_id": "01JBR00000000000000000GT01", "quote": "pages from about 3 s to 1.2 s" }] }
+  ],
+  "waiting_on_you": [
+    { "title": "Term sheet — due Friday", "context": "Investor—waiting.", "kind": "reply", "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "send the signed term sheet" }] }
+  ],
+  "lanes": [
+    { "lane_id": "p2-studio", "headline": "p2-studio — faster pages", "story": "Cut load times — merged.", "waiting": "prod cleanup — waits for you", "sources": [{ "observation_id": "01JBR00000000000000000GT01", "quote": "pages from about 3 s to 1.2 s" }] }
+  ],
+  "inbox": [
+    { "thread_id": "18f2a0c1d2e3f4a5", "why": "Term sheet — unanswered.", "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "send the signed term sheet" }] }
+  ],
+  "traffic": { "text": "Visitors up 48% — week on week.", "sources": [{ "observation_id": "01JBR00000000000000000GA01", "quote": "week on week +48%" }] },
+  "grouping_suggestions": [
+    { "folder": "/Users/f/ooozzy/milega-admin", "venture": "milega", "reason": "Same domain — milega.pk.", "sources": [{ "observation_id": "01JBR00000000000000000GT01", "quote": "Merge lane/p2-studio" }] }
+  ]
+}

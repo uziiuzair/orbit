@@ -1,0 +1,198 @@
+import { Briefing, type RawBriefing, type ValidBriefing, type ValidSource } from "./schema.ts"
+
+// The guarantee behind the venture page: nothing the model wrote reaches it unless code
+// can tie it to something a tool actually returned in this run. The validator never
+// reads the database; the caller hands it the run's recorded outputs and the ids code
+// knows about. It never throws: bad input becomes an empty briefing and a reason.
+
+export interface ValidationContext {
+  /** Observation id to recorded output (the text after the "[obs:<id>] " prefix). */
+  observations: Map<string, string>
+  /** Lane ids computed by code. */
+  laneIds: Set<string>
+  /** Thread ids seen in this run's Gmail observations. */
+  threadIds: Set<string>
+  /** Venture ids from ventures.yml. */
+  ventureIds: Set<string>
+  /** Folders claimed by ventures in ventures.yml. */
+  folders: Set<string>
+}
+
+export interface ValidationReport {
+  /** Sentences and items examined. */
+  checked: number
+  /** Sentences and items removed. */
+  dropped: number
+  /** Sources kept but marked unverified because their quote was not found. */
+  downgraded: number
+  /** Observation ids the model cited that this run never recorded, each once. */
+  ids_rejected: string[]
+  reasons: string[]
+}
+
+// Shorter quotes ("the", "ok", "2026") turn up in almost any output, so they prove nothing.
+const MIN_QUOTE_CHARS = 8
+
+const OBS_PREFIX = /^\s*\[obs:[^\]]*\]\s*/
+
+export function emptyBriefing(): ValidBriefing {
+  return {
+    headline: { text: "", hot: "", waiting_count: 0, sources: [] },
+    paragraph: [],
+    waiting_on_you: [],
+    lanes: [],
+    inbox: [],
+    traffic: null,
+    grouping_suggestions: [],
+  }
+}
+
+export function validateBriefing(raw: unknown, ctx: ValidationContext): { valid: ValidBriefing; report: ValidationReport } {
+  const report: ValidationReport = { checked: 0, dropped: 0, downgraded: 0, ids_rejected: [], reasons: [] }
+  try {
+    const parsed = Briefing.safeParse(typeof raw === "string" ? parseJson(raw) : raw)
+    if (!parsed.success) {
+      const first = parsed.error.issues[0]
+      const where = first ? `${first.path.join(".") || "(root)"}: ${first.message}` : "unknown"
+      report.reasons.push(`schema: briefing rejected (${where})`)
+      return { valid: emptyBriefing(), report }
+    }
+    return { valid: check(parsed.data, ctx, report), report }
+  } catch (err) {
+    // Not expected, but a page with nothing on it beats a page with something unchecked.
+    const reason = `schema: validator failed (${err instanceof Error ? err.message : String(err)})`
+    return { valid: emptyBriefing(), report: { checked: 0, dropped: 0, downgraded: 0, ids_rejected: [], reasons: [reason] } }
+  }
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+function check(b: RawBriefing, ctx: ValidationContext, report: ValidationReport): ValidBriefing {
+  const rejected = new Set<string>()
+
+  // Returns the item's sources with verification marked, or null when none verified and
+  // the item has to go.
+  const verify = (label: string, sources: RawBriefing["paragraph"][number]["sources"]): ValidSource[] | null => {
+    report.checked++
+    const out: ValidSource[] = []
+    for (const s of sources) {
+      const output = ctx.observations.get(s.observation_id)
+      if (output === undefined) {
+        if (!rejected.has(s.observation_id)) {
+          rejected.add(s.observation_id)
+          report.reasons.push(`${label}: cites ${s.observation_id}, which this run never recorded`)
+        }
+        continue
+      }
+      // The model sometimes copies the tool result's id prefix along with the text; it is
+      // not part of what was recorded.
+      const quote = s.quote.replace(OBS_PREFIX, "")
+      const verified = quoteFound(quote, output)
+      if (!verified) {
+        report.downgraded++
+        report.reasons.push(`${label}: quote not found in ${s.observation_id}`)
+      }
+      out.push({ observation_id: s.observation_id, quote, verified })
+    }
+    if (out.some((s) => s.verified)) return out
+    report.dropped++
+    report.reasons.push(`${label}: dropped, no verified source`)
+    return null
+  }
+
+  const reject = (label: string, why: string): null => {
+    report.checked++
+    report.dropped++
+    report.reasons.push(`${label}: dropped, ${why}`)
+    return null
+  }
+
+  const kept = <T>(items: Array<T | null>): T[] => items.filter((x): x is T => x !== null)
+
+  const headlineSources = verify("headline", b.headline.sources)
+
+  const paragraph = kept(
+    b.paragraph.map((p, i) => {
+      const sources = verify(`paragraph[${i}]`, p.sources)
+      return sources && { text: tidy(p.text), sources }
+    }),
+  )
+
+  const waiting_on_you = kept(
+    b.waiting_on_you.map((w, i) => {
+      const sources = verify(`waiting_on_you[${i}]`, w.sources)
+      return sources && { title: tidy(w.title), context: tidy(w.context), kind: w.kind, sources }
+    }),
+  )
+
+  const lanes = kept(
+    b.lanes.map((l, i) => {
+      const label = `lanes[${i}]`
+      if (!ctx.laneIds.has(l.lane_id)) return reject(label, `unknown lane ${l.lane_id}`)
+      const sources = verify(label, l.sources)
+      if (!sources) return null
+      const lane: ValidBriefing["lanes"][number] = { lane_id: l.lane_id, headline: tidy(l.headline), story: tidy(l.story), sources }
+      if (l.waiting !== undefined) lane.waiting = tidy(l.waiting)
+      return lane
+    }),
+  )
+
+  const inbox = kept(
+    b.inbox.map((t, i) => {
+      const label = `inbox[${i}]`
+      if (!ctx.threadIds.has(t.thread_id)) return reject(label, `thread ${t.thread_id} not in any recorded Gmail read`)
+      const sources = verify(label, t.sources)
+      return sources && { thread_id: t.thread_id, why: tidy(t.why), sources }
+    }),
+  )
+
+  let traffic: ValidBriefing["traffic"] = null
+  if (b.traffic) {
+    const sources = verify("traffic", b.traffic.sources)
+    if (sources) traffic = { text: tidy(b.traffic.text), sources }
+  }
+
+  const grouping_suggestions = kept(
+    b.grouping_suggestions.map((g, i) => {
+      const label = `grouping_suggestions[${i}]`
+      if (!ctx.ventureIds.has(g.venture)) return reject(label, `unknown venture ${g.venture}`)
+      if (!ctx.folders.has(g.folder)) return reject(label, `folder ${g.folder} is not one of the founder's ventures' folders`)
+      const sources = verify(label, g.sources)
+      return sources && { folder: g.folder, venture: g.venture, reason: tidy(g.reason), sources }
+    }),
+  )
+
+  // An unsupported headline goes blank rather than away: the field is required and the
+  // page falls back to its own wording. The count is ours either way.
+  const text = headlineSources ? tidy(b.headline.text) : ""
+  const hot = headlineSources ? tidy(b.headline.hot) : ""
+  const headline: ValidBriefing["headline"] = {
+    text,
+    // The page highlights hot inside text; a phrase that is not there highlights nothing.
+    hot: text.includes(hot) ? hot : "",
+    waiting_count: waiting_on_you.length,
+    sources: headlineSources ?? [],
+  }
+
+  report.ids_rejected = [...rejected]
+  return { headline, paragraph, waiting_on_you, lanes, inbox, traffic, grouping_suggestions }
+}
+
+const squash = (s: string): string => s.replace(/\s+/g, " ").trim()
+
+/** Case-sensitive substring check, ignoring differences in whitespace. */
+export function quoteFound(quote: string, output: string): boolean {
+  const q = squash(quote)
+  return q.length >= MIN_QUOTE_CHARS && squash(output).includes(q)
+}
+
+/** UI copy carries no em-dashes; a spaced dash reads as a comma, a bare one as a colon. */
+export function tidy(text: string): string {
+  return text.replace(/ [\u2014\u2013] /g, ", ").replace(/\s*\u2014\s*/g, ": ")
+}

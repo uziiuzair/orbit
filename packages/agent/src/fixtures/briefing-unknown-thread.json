@@ -1,0 +1,12 @@
+{
+  "headline": { "text": "One email matters.", "hot": "One email", "waiting_count": 0, "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "Subject: Term sheet" }] },
+  "paragraph": [],
+  "waiting_on_you": [],
+  "lanes": [],
+  "inbox": [
+    { "thread_id": "18f2a0c1d2e3f4a5", "why": "The investor wants the signed term sheet.", "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "send the signed term sheet" }] },
+    { "thread_id": "deadbeefdeadbeef", "why": "A thread no Gmail read returned.", "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "send the signed term sheet" }] }
+  ],
+  "traffic": null,
+  "grouping_suggestions": []
+}
