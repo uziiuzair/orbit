@@ -80,13 +80,13 @@ function tryGit(folder: string, args: string[]): string | null {
   }
 }
 
-interface Worktree {
+export interface Worktree {
   path: string
   branch: string | null
 }
 
 /** The first entry is the main checkout; detached and bare entries have no branch. */
-function listWorktrees(folder: string): Worktree[] {
+export function listWorktrees(folder: string): Worktree[] {
   const out: Worktree[] = []
   for (const block of git(folder, ["worktree", "list", "--porcelain"]).split("\n\n")) {
     let path = ""

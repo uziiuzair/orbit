@@ -1,6 +1,9 @@
 #!/usr/bin/env -S node --import tsx
 import { execFileSync } from "node:child_process"
 import { Command } from "commander"
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
+import { createToolsServer, rootsFor } from "@orbit/agent"
+import { loadVentures } from "@orbit/attribute"
 import { open, utcDate } from "@orbit/db"
 import { connectGa, readSecret } from "@orbit/collectors"
 import { loadConfig, runAll, runStage, STAGES, startDaemon, type Stage } from "@orbit/daemon"
@@ -101,6 +104,33 @@ connect
       },
     })
     console.log(`connected Google Analytics (account ${token.account})`)
+  })
+
+// Spawned by the agent runner as the headless run's only MCP server. stdout carries the
+// MCP protocol and nothing else, so every message here goes to stderr.
+program
+  .command("agent-tools", { hidden: true })
+  .description("serve the agent's contained tools over stdio for one run")
+  .requiredOption("--run <id>", "agent_run id the observations belong to")
+  .requiredOption("--venture <id>", "venture whose folders the run may read")
+  .action(async (opts: { run: string; venture: string }) => {
+    const venture = loadVentures().find((v) => v.id === opts.venture)
+    if (!venture) return program.error(`unknown venture "${opts.venture}"`)
+    const db = open()
+    const run = db.prepare("SELECT venture_id FROM agent_run WHERE id = ?").get(opts.run) as { venture_id: string } | undefined
+    if (!run || run.venture_id !== venture.id) {
+      db.close()
+      return program.error(`unknown run "${opts.run}" for venture "${venture.id}"`)
+    }
+    const roots = rootsFor(venture)
+    if (roots.length === 0) {
+      db.close()
+      return program.error(`venture "${venture.id}" has no repo folders to read`)
+    }
+    const server = createToolsServer({ db, runId: opts.run, roots })
+    const transport = new StdioServerTransport()
+    transport.onclose = () => db.close()
+    await server.connect(transport)
   })
 
 program.parseAsync()

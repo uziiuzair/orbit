@@ -5,6 +5,8 @@
   "type": "module",
   "bin": { "orbit": "./src/cli.ts" },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@orbit/agent": "workspace:*",
     "@orbit/attribute": "workspace:*",
     "@orbit/collectors": "workspace:*",
     "@orbit/daemon": "workspace:*",
