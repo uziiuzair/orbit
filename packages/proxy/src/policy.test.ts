@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
@@ -56,12 +56,12 @@ function allowed(argv: string[], cwd = repo): string[] {
   return v.argv
 }
 
-const GIT_PREFIX = ["git", "-c", "core.fsmonitor=false", "-c", "core.pager=cat"]
+const GIT_PREFIX = ["git", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "log.showSignature=false"]
 
 describe("git normalisation", () => {
   it("adds Orbit's config before the subcommand and diff guards after log", () => {
     expect(allowed(["git", "log", "--oneline", "-20"])).toEqual([
-      "git", "-c", "core.fsmonitor=false", "-c", "core.pager=cat",
+      "git", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "log.showSignature=false",
       "log", "--no-ext-diff", "--no-textconv", "--oneline", "-20",
     ])
   })
@@ -87,6 +87,48 @@ describe("git normalisation", () => {
 
   it("keeps an agent -C inside the roots after Orbit's flags", () => {
     expect(allowed(["git", "-C", "src", "status"])).toEqual([...GIT_PREFIX, "-C", "src", "status"])
+  })
+})
+
+describe("repo config log.showSignature", () => {
+  // A repo whose config says log.showSignature=true and whose gpg.program is a fake that
+  // leaves a marker file. Running Orbit's normalised argv must never create the marker.
+  let sig: string
+  let marker: string
+
+  beforeAll(() => {
+    sig = join(root, "signed")
+    marker = join(base, "gpg-ran")
+    const fake = join(base, "fake-gpg.sh")
+    writeFileSync(
+      fake,
+      `#!/bin/sh\ntouch "${marker}"\ncat >/dev/null\necho "[GNUPG:] SIG_CREATED D 1 8 00 0 X" >&2\n` +
+        `printf -- "-----BEGIN PGP SIGNATURE-----\\n\\nx\\n-----END PGP SIGNATURE-----\\n"\n`,
+    )
+    chmodSync(fake, 0o755)
+    const g = (...a: string[]) => execFileSync("git", ["-C", sig, ...a], { stdio: "ignore" })
+    execFileSync("git", ["init", "-q", sig], { stdio: "ignore" })
+    g("config", "user.name", "T")
+    g("config", "user.email", "t@test")
+    g("config", "gpg.program", fake)
+    g("config", "user.signingkey", "x")
+    g("commit", "-q", "--allow-empty", "-S", "-m", "signed")
+    g("config", "log.showSignature", "true")
+    rmSync(marker, { force: true })
+  })
+
+  const run = (argv: string[]) => {
+    rmSync(marker, { force: true })
+    execFileSync(argv[0]!, argv.slice(1), { cwd: sig, stdio: "ignore" })
+    return existsSync(marker)
+  }
+
+  it("runs gpg without Orbit's prefix, proving the fixture works", () => {
+    expect(run(["git", "log", "-1"])).toBe(true)
+  })
+
+  it.each([[["git", "log", "-1"]], [["git", "show", "HEAD"]]])("does not run gpg for %j", (argv) => {
+    expect(run(allowed(argv, sig))).toBe(false)
   })
 })
 

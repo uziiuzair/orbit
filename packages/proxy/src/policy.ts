@@ -272,7 +272,8 @@ const has = (p: Parsed, ...names: string[]) => p.opts.some((o) => names.includes
 //   --git-dir, --work-tree, --paginate/-p, ...): every global option is refused except
 //   --no-pager and a -C that stays inside the roots.
 // - A repo's own .git/config is project-controlled. Orbit passes
-//   `-c core.fsmonitor=false -c core.pager=cat` itself, and `--no-ext-diff --no-textconv`
+//   `-c core.fsmonitor=false -c core.pager=cat -c log.showSignature=false` itself
+//   (verified: log.showSignature=true makes log and show run gpg.program), and `--no-ext-diff --no-textconv`
 //   to the subcommands that render diffs (log, show, diff). blame applies textconv
 //   filters by default (verified: it runs diff.<driver>.textconv), so it gets
 //   `--no-textconv` too. The caller also sets GIT_CONFIG_NOSYSTEM, GIT_CONFIG_GLOBAL,
@@ -391,7 +392,8 @@ const GIT: Record<string, GitSub> = {
   reflog: { spec: REV, count: true },
 }
 
-const GIT_PREFIX = ["-c", "core.fsmonitor=false", "-c", "core.pager=cat"]
+// log.showSignature in a repo's config would make log and show run gpg.program.
+const GIT_PREFIX = ["-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "log.showSignature=false"]
 
 function checkGit(args: string[], ctx: Ctx, subcommands: string[]): string[] {
   const globals: string[] = []
