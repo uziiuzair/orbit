@@ -36,10 +36,12 @@ import { spawn } from "node:child_process"
 //   event's `memory_paths` disappears); env CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 is set as
 //   well. Both names were read out of the 2.1.302 binary, then checked live.
 //
-// Fail closed: the init event lists every tool the session can see. If that holds
-// anything outside req.allowedTools (plus StructuredOutput), the run is killed before
-// the model's first turn, since a missing --disallowedTools entry (a server the user
-// added later) would otherwise go unnoticed.
+// Fail closed (ToolGuard): the init event lists every tool the session can see. If that
+// holds anything outside req.allowedTools (plus StructuredOutput), the run is killed
+// before the model's first turn, since a missing --disallowedTools entry (a server the
+// user added later) would otherwise go unnoticed. A run with no init, a malformed one,
+// or model events before it is refused too, as is any tool_use outside the allowlist.
+// allowedTools must name tools: a bare server entry would approve its write tools.
 //
 // Gmail connector visibility (the session's tool list is the init event's `tools`)
 // - With --strict-mcp-config the claude.ai connectors are NOT loaded: tools were only
@@ -110,6 +112,9 @@ export interface AgentRunResult {
 const NOT_FOUND = "claude CLI not found on PATH"
 const NO_RESULT = "the CLI ended without a result event"
 const NO_JSON = "the final answer held no JSON"
+const NO_INIT = "no init event: tool list unverified"
+// Far above any real briefing run; past it something is looping.
+export const MAX_STDOUT_CHARS = 20 * 1024 * 1024
 // The CLI's own tool for --json-schema answers; its input is structured_output, not a
 // tool the agent used.
 const STRUCTURED_OUTPUT = "StructuredOutput"
@@ -118,7 +123,69 @@ type Json = Record<string, unknown>
 
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v)
 
-export function parseStream(lines: string[]): AgentRunResult {
+// Watches a run's events against the request's allowlist. The init event lists every
+// tool the session can see; a run whose list was never checked (no init, a malformed
+// one, or events before it) is refused, and so is any call to a tool outside the list.
+// It is the second wall behind --disallowedTools, which the caller has to keep complete.
+export class ToolGuard {
+  private allowed: Set<string>
+  private initSeen = false
+
+  constructor(allowedTools: string[]) {
+    this.allowed = new Set([...allowedTools, STRUCTURED_OUTPUT])
+  }
+
+  // The refusal this event earns, or null.
+  check(e: Json): string | null {
+    if (e.type === "system") {
+      if (e.subtype !== "init" && !("tools" in e)) return null
+      if (!Array.isArray(e.tools)) return `malformed ${String(e.subtype ?? "system")} event: tool list unverified`
+      const extra = e.tools.map(String).filter((t) => !this.allowed.has(t))
+      if (extra.length > 0) return `unexpected tools visible: ${extra.join(", ")}`
+      if (e.subtype === "init") this.initSeen = true
+      return null
+    }
+    if (e.type !== "assistant" && e.type !== "user" && e.type !== "result") return null
+    if (!this.initSeen) return `${String(e.type)} event before init: tool list unverified`
+    if (e.type === "assistant" && isObject(e.message) && Array.isArray(e.message.content)) {
+      for (const b of e.message.content) {
+        if (isObject(b) && b.type === "tool_use" && !this.allowed.has(String(b.name))) return `disallowed tool called: ${String(b.name)}`
+      }
+    }
+    return null
+  }
+
+  // The refusal for a stream that has ended, or null.
+  end(): string | null {
+    return this.initSeen ? null : NO_INIT
+  }
+}
+
+const parseLine = (line: string): Json | null => {
+  try {
+    const e: unknown = JSON.parse(line)
+    return isObject(e) ? e : null
+  } catch {
+    return null
+  }
+}
+
+// With allowedTools, the stream also has to pass a ToolGuard: a refusal makes the run
+// fail with that reason, whatever the result event said.
+export function parseStream(lines: string[], allowedTools?: string[]): AgentRunResult {
+  const r = parse(lines)
+  if (allowedTools === undefined) return r
+  const guard = new ToolGuard(allowedTools)
+  for (const line of lines) {
+    const e = parseLine(line)
+    const refusal = e && guard.check(e)
+    if (refusal) return { ...r, ok: false, json: null, error: refusal }
+  }
+  const refusal = guard.end()
+  return refusal ? { ...r, ok: false, json: null, error: refusal } : r
+}
+
+function parse(lines: string[]): AgentRunResult {
   let model: string | null = null
   let lastText: string | null = null
   let result: Json | null = null
@@ -126,13 +193,8 @@ export function parseStream(lines: string[]): AgentRunResult {
   const byId = new Map<string, ToolEvent>()
 
   for (const line of lines) {
-    let e: unknown
-    try {
-      e = JSON.parse(line)
-    } catch {
-      continue
-    }
-    if (!isObject(e)) continue
+    const e = parseLine(line)
+    if (e === null) continue
 
     if (e.type === "system" && e.subtype === "init" && typeof e.model === "string") {
       model = e.model
@@ -218,66 +280,46 @@ export function buildArgs(req: AgentRunRequest): string[] {
   return args
 }
 
-// The tools an init event line shows beyond what the request allows, or null when the
-// line is not the init event. An allowed entry naming a whole server ("mcp__orbit")
-// covers that server's tools, the same way --allowedTools reads it.
-export function unexpectedTools(line: string, allowedTools: string[]): string[] | null {
-  let e: unknown
-  try {
-    e = JSON.parse(line)
-  } catch {
-    return null
-  }
-  if (!isObject(e) || e.type !== "system" || e.subtype !== "init" || !Array.isArray(e.tools)) return null
-  const allowed = new Set([...allowedTools, STRUCTURED_OUTPUT])
-  return e.tools
-    .map(String)
-    .filter((t) => !allowed.has(t) && !allowedTools.some((a) => t.startsWith(`${a}__`)))
+// An allowedTools entry with no tool after the server ("mcp__claude_ai_Gmail") would
+// let --allowedTools approve the whole server, write tools included.
+function wholeServerEntries(allowedTools: string[]): string[] {
+  return allowedTools.filter((t) => t.startsWith("mcp__") && !t.slice("mcp__".length).includes("__"))
 }
 
+// The CLI's environment: Orbit's own, minus API keys, so a run always bills the
+// founder's subscription login and never switches to an API key without anyone
+// noticing; plus the two variables that keep every CLAUDE.md and the auto-memory out
+// of the session (the venture repo's agent instructions are not Orbit's, and memory
+// would carry one run's context into the next).
+export function childEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [k, v] of Object.entries(base)) {
+    if (k.endsWith("_API_KEY") || k === "ANTHROPIC_AUTH_TOKEN") continue
+    env[k] = v
+  }
+  env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = "1"
+  env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1"
+  return env
+}
+
+const refusedResult = (error: string): AgentRunResult => ({ ok: false, json: null, raw: "", tools: [], turns: 0, cost_usd: null, model: null, error })
+
 export async function runClaudeAgent(req: AgentRunRequest, spawnImpl: typeof spawn = spawn): Promise<AgentRunResult> {
+  const whole = wholeServerEntries(req.allowedTools)
+  if (whole.length > 0) return refusedResult(`allowedTools must name tools, not whole servers: ${whole.join(", ")}`)
+
   return new Promise((resolve) => {
-    // detached makes the CLI the head of its own process group, so a timeout also
-    // takes down the MCP servers it started.
-    // The two variables keep every CLAUDE.md and the auto-memory out of the session: the
-    // venture repo's agent instructions are not Orbit's, and memory would carry one
-    // run's context into the next.
-    const env = { ...process.env, CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }
-    const child = spawnImpl("claude", buildArgs(req), { cwd: req.cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true, shell: false })
+    // detached makes the CLI the head of its own process group, so a kill also takes
+    // down the MCP servers it started.
+    const child = spawnImpl("claude", buildArgs(req), { cwd: req.cwd, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], detached: true, shell: false })
+    const guard = new ToolGuard(req.allowedTools)
     let stdout = ""
     let pending = ""
     let stderr = ""
     let timedOut = false
     let refused: string | undefined
-    let initSeen = false
     let spawnError: NodeJS.ErrnoException | undefined
     let settled = false
-
-    child.stdout?.on("data", (d: Buffer) => {
-      const text = d.toString()
-      stdout += text
-      if (initSeen) return
-      pending += text
-      const lines = pending.split("\n")
-      pending = lines.pop() ?? ""
-      for (const line of lines) {
-        const extra = unexpectedTools(line, req.allowedTools)
-        if (extra === null) continue
-        initSeen = true
-        pending = ""
-        if (extra.length > 0) {
-          refused = `unexpected tools visible: ${extra.join(", ")}`
-          kill()
-        }
-        break
-      }
-    })
-    child.stderr?.on("data", (d: Buffer) => (stderr += d.toString()))
-    // The prompt goes on stdin: it can be long, and argv is visible to every process.
-    child.stdin?.on("error", () => {
-      // EPIPE when the CLI exits before reading; the exit path reports why.
-    })
-    child.stdin?.end(req.prompt)
 
     const kill = () => {
       try {
@@ -287,6 +329,39 @@ export async function runClaudeAgent(req: AgentRunRequest, spawnImpl: typeof spa
         child.kill("SIGKILL")
       }
     }
+    const refuse = (reason: string) => {
+      if (refused !== undefined) return
+      refused = reason
+      kill()
+    }
+
+    // Decoded as a stream so a character split across two chunks stays whole.
+    child.stdout?.setEncoding("utf8")
+    child.stderr?.setEncoding("utf8")
+    // Every event is checked as it arrives, so a refusal stops the run before the model
+    // gets a turn (or another one). finish() checks the whole stream again.
+    child.stdout?.on("data", (text: string) => {
+      if (refused !== undefined) return
+      stdout += text
+      if (stdout.length > MAX_STDOUT_CHARS) return refuse(`output passed ${MAX_STDOUT_CHARS / 1024 / 1024} MB`)
+      pending += text
+      const lines = pending.split("\n")
+      pending = lines.pop() ?? ""
+      for (const line of lines) {
+        const e = parseLine(line)
+        const refusal = e && guard.check(e)
+        if (refusal) return refuse(refusal)
+      }
+    })
+    child.stderr?.on("data", (text: string) => {
+      if (stderr.length < MAX_STDOUT_CHARS) stderr += text
+    })
+    // The prompt goes on stdin: it can be long, and argv is visible to every process.
+    child.stdin?.on("error", () => {
+      // EPIPE when the CLI exits before reading; the exit path reports why.
+    })
+    child.stdin?.end(req.prompt)
+
     const timer = setTimeout(() => {
       timedOut = true
       kill()
@@ -296,16 +371,18 @@ export async function runClaudeAgent(req: AgentRunRequest, spawnImpl: typeof spa
       if (settled) return
       settled = true
       clearTimeout(timer)
-      const parsed = parseStream(stdout.split("\n").filter((l) => l.trim() !== ""))
-      const fail = (error: string) => resolve({ ...parsed, ok: false, error })
+      const lines = stdout.split("\n").filter((l) => l.trim() !== "")
+      const fail = (error: string) => resolve({ ...parse(lines), ok: false, json: null, error })
       if (spawnError) return fail(spawnError.code === "ENOENT" ? NOT_FOUND : spawnError.message)
       if (refused) return fail(refused)
       if (timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)} s`)
-      if (parsed.error === NO_RESULT && code !== 0) {
+      if (code !== 0 && !lines.some((l) => parseLine(l)?.type === "result")) {
         const tail = stderr.trim().split("\n").slice(-5).join("\n")
         return fail(`claude exited with code ${code}${tail ? `: ${tail}` : ""}`)
       }
-      resolve(parsed)
+      // Covers what the live check could not: a last line with no newline, and a
+      // stream that ended without ever showing init.
+      resolve(parseStream(lines, req.allowedTools))
     }
 
     child.on("error", (e: NodeJS.ErrnoException) => {
@@ -332,8 +409,10 @@ export async function claudeDoctor(spawnImpl: typeof spawn = spawn): Promise<{ o
       child.kill("SIGKILL")
       done({ ok: false, detail: "claude --version did not answer within 10 s" })
     }, 10_000)
-    child.stdout?.on("data", (d: Buffer) => (out += d.toString()))
-    child.stderr?.on("data", (d: Buffer) => (err += d.toString()))
+    child.stdout?.setEncoding("utf8")
+    child.stderr?.setEncoding("utf8")
+    child.stdout?.on("data", (text: string) => (out += text))
+    child.stderr?.on("data", (text: string) => (err += text))
     child.on("error", (e: NodeJS.ErrnoException) => done({ ok: false, detail: e.code === "ENOENT" ? NOT_FOUND : e.message }))
     child.on("close", (code: number | null) => {
       if (code === 0 && out.trim() !== "") done({ ok: true, detail: out.trim() })

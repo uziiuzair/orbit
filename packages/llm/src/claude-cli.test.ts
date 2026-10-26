@@ -3,10 +3,15 @@ import { EventEmitter } from "node:events"
 import { readFileSync } from "node:fs"
 import { PassThrough } from "node:stream"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { claudeDoctor, parseStream, runClaudeAgent, unexpectedTools, type AgentRunRequest } from "./claude-cli.ts"
+import { claudeDoctor, parseStream, runClaudeAgent, ToolGuard, childEnv, MAX_STDOUT_CHARS, type AgentRunRequest } from "./claude-cli.ts"
 
 const fixture = (name: string) =>
   readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8").split("\n").filter((l) => l.trim() !== "")
+
+const ALLOWED = ["mcp__orbit__exec", "mcp__claude_ai_Gmail__search_threads", "mcp__claude_ai_Gmail__get_thread"]
+const initLine = (tools: unknown) => JSON.stringify({ type: "system", subtype: "init", model: "claude-test-model", tools })
+const toolUse = (name: string) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_x", name, input: {} }] } })
+const resultLine = JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 1, total_cost_usd: 0.01, structured_output: { status: "ok" } })
 
 describe("parseStream", () => {
   it("reads structured output, turns, cost and model from a successful run", () => {
@@ -162,6 +167,7 @@ describe("runClaudeAgent", () => {
     expect(env.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe("1")
     expect(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1")
     expect(env.PATH).toBe(process.env.PATH)
+    expect(Object.keys(env).filter((k) => k.endsWith("_API_KEY"))).toEqual([])
     // The prompt goes in on stdin, not argv.
     expect(args).not.toContain("Write the briefing.")
     expect(f.child().stdinText).toBe("Write the briefing.")
@@ -211,6 +217,75 @@ describe("runClaudeAgent", () => {
     expect(r.error).toMatch(/^unexpected tools visible: /)
   })
 
+  it("refuses a run that ends without an init event, even with exit 0", async () => {
+    const f = fakeSpawn((c) => setImmediate(() => c.finish([resultLine])))
+    const r = await runClaudeAgent(req, f.impl)
+    expect(r).toMatchObject({ ok: false, json: null, error: "result event before init: tool list unverified" })
+    const g = fakeSpawn((c) => setImmediate(() => c.finish([JSON.stringify({ type: "rate_limit_event" })])))
+    expect((await runClaudeAgent(req, g.impl)).error).toBe("no init event: tool list unverified")
+  })
+
+  it("checks an init that is the last line with no newline", async () => {
+    const f = fakeSpawn((c) =>
+      setImmediate(() => {
+        c.stdout.end(fixture("stream-extra-tool.jsonl")[0])
+        c.stderr.end()
+        setImmediate(() => c.emit("close", 0, null))
+      }),
+    )
+    const r = await runClaudeAgent(req, f.impl)
+    expect(r.ok).toBe(false)
+    expect(r.error).toMatch(/^unexpected tools visible: mcp__claude_ai_Gmail__send_message/)
+  })
+
+  it("kills the run when a model event arrives before init", async () => {
+    const f = fakeSpawn((c) => setImmediate(() => c.stdout.write(`${toolUse("mcp__orbit__exec")}\n`)))
+    const r = await runClaudeAgent(req, f.impl)
+    expect(f.child().killed).toBe("SIGKILL")
+    expect(r.error).toBe("assistant event before init: tool list unverified")
+  })
+
+  it("kills the run on a call to a tool outside the allowlist", async () => {
+    const f = fakeSpawn((c) => setImmediate(() => c.stdout.write(`${initLine(ALLOWED)}\n${toolUse("mcp__claude_ai_Gmail__forward")}\n`)))
+    const r = await runClaudeAgent(req, f.impl)
+    expect(f.child().killed).toBe("SIGKILL")
+    expect(r).toMatchObject({ ok: false, json: null, error: "disallowed tool called: mcp__claude_ai_Gmail__forward" })
+  })
+
+  it("keeps a multi-byte character whole when it is split across chunks", async () => {
+    const answer = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "{\"note\":\"caf\u00e9 \u2713\"}" }] } })
+    const done = JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 1, total_cost_usd: 0 })
+    const bytes = Buffer.from(`${initLine(ALLOWED)}\n${answer}\n${done}\n`, "utf8")
+    const cut = bytes.indexOf(Buffer.from("\u2713", "utf8")) + 1
+    const f = fakeSpawn((c) =>
+      setImmediate(() => {
+        c.stdout.write(bytes.subarray(0, cut))
+        setImmediate(() => {
+          c.stdout.end(bytes.subarray(cut))
+          c.stderr.end()
+          setImmediate(() => c.emit("close", 0, null))
+        })
+      }),
+    )
+    const r = await runClaudeAgent(req, f.impl)
+    expect(r.ok).toBe(true)
+    expect(r.json).toEqual({ note: "caf\u00e9 \u2713" })
+  })
+
+  it("refuses allowedTools entries that name a whole server, without spawning", async () => {
+    const f = fakeSpawn()
+    const r = await runClaudeAgent({ ...req, allowedTools: ["mcp__orbit__exec", "mcp__claude_ai_Gmail"] }, f.impl)
+    expect(f.calls).toHaveLength(0)
+    expect(r).toMatchObject({ ok: false, error: "allowedTools must name tools, not whole servers: mcp__claude_ai_Gmail" })
+  })
+
+  it("kills the run when its output passes the cap", async () => {
+    const f = fakeSpawn((c) => setImmediate(() => c.stdout.write(`${initLine(ALLOWED)}\n${"x".repeat(MAX_STDOUT_CHARS)}`)))
+    const r = await runClaudeAgent(req, f.impl)
+    expect(f.child().killed).toBe("SIGKILL")
+    expect(r.error).toBe("output passed 20 MB")
+  })
+
   it("reports a missing binary plainly", async () => {
     const f = fakeSpawn((c) => setImmediate(() => c.emit("error", Object.assign(new Error("spawn claude ENOENT"), { code: "ENOENT" }))))
     const r = await runClaudeAgent(req, f.impl)
@@ -231,17 +306,55 @@ describe("runClaudeAgent", () => {
   })
 })
 
-describe("unexpectedTools", () => {
-  const init = (tools: string[]) => JSON.stringify({ type: "system", subtype: "init", tools })
-
-  it("ignores lines that are not the init event", () => {
-    expect(unexpectedTools(JSON.stringify({ type: "system", subtype: "hook_started" }), [])).toBeNull()
-    expect(unexpectedTools("not json", [])).toBeNull()
+describe("parseStream with an allowlist", () => {
+  it("passes a stream whose init and calls stay inside the allowlist", () => {
+    expect(parseStream(fixture("stream-ok.jsonl"), ALLOWED)).toMatchObject({ ok: true, error: null })
   })
 
-  it("allows StructuredOutput, exact names and whole-server entries", () => {
-    expect(unexpectedTools(init(["StructuredOutput", "mcp__orbit__exec", "mcp__orbit__read"]), ["mcp__orbit"])).toEqual([])
-    expect(unexpectedTools(init(["mcp__orbit__exec", "mcp__orbitx__exec"]), ["mcp__orbit"])).toEqual(["mcp__orbitx__exec"])
+  it("refuses a stream with no init event", () => {
+    const r = parseStream([JSON.stringify({ type: "rate_limit_event" })], ALLOWED)
+    expect(r).toMatchObject({ ok: false, json: null, error: "no init event: tool list unverified" })
+  })
+
+  it("refuses a malformed init event", () => {
+    const r = parseStream([JSON.stringify({ type: "system", subtype: "init", tool_list: ["mcp__orbit__exec"] }), resultLine], ALLOWED)
+    expect(r).toMatchObject({ ok: false, json: null, error: "malformed init event: tool list unverified" })
+  })
+
+  it("refuses model events that come before init", () => {
+    const r = parseStream([resultLine, initLine(ALLOWED)], ALLOWED)
+    expect(r).toMatchObject({ ok: false, error: "result event before init: tool list unverified" })
+  })
+
+  it("refuses a call to a tool outside the allowlist", () => {
+    const r = parseStream([initLine(ALLOWED), toolUse("mcp__claude_ai_Gmail__send_message"), resultLine], ALLOWED)
+    expect(r).toMatchObject({ ok: false, json: null, error: "disallowed tool called: mcp__claude_ai_Gmail__send_message" })
+  })
+
+  it("checks every system event that carries a tool list, not only the first", () => {
+    const later = JSON.stringify({ type: "system", subtype: "tools_changed", tools: [...ALLOWED, "mcp__plugin_example_example__write_file"] })
+    const r = parseStream([initLine(ALLOWED), later, resultLine], ALLOWED)
+    expect(r).toMatchObject({ ok: false, error: "unexpected tools visible: mcp__plugin_example_example__write_file" })
+    const bad = JSON.stringify({ type: "system", subtype: "tools_changed", tools: "mcp__orbit__exec" })
+    expect(parseStream([initLine(ALLOWED), bad, resultLine], ALLOWED).error).toBe("malformed tools_changed event: tool list unverified")
+  })
+})
+
+describe("ToolGuard", () => {
+  it("allows StructuredOutput and exact names only", () => {
+    const g = new ToolGuard(["mcp__orbit__exec"])
+    expect(g.check({ type: "system", subtype: "hook_started" })).toBeNull()
+    expect(g.end()).toBe("no init event: tool list unverified")
+    expect(g.check({ type: "system", subtype: "init", tools: ["StructuredOutput", "mcp__orbit__exec"] })).toBeNull()
+    expect(g.end()).toBeNull()
+    expect(g.check({ type: "system", subtype: "init", tools: ["mcp__orbit__exec", "mcp__orbit__read"] })).toBe("unexpected tools visible: mcp__orbit__read")
+  })
+})
+
+describe("childEnv", () => {
+  it("drops API keys and adds the CLAUDE.md and memory switches", () => {
+    const env = childEnv({ PATH: "/usr/bin", HOME: "/home/x", ANTHROPIC_API_KEY: "sk-test", OPENAI_API_KEY: "sk-other", ANTHROPIC_AUTH_TOKEN: "t" })
+    expect(env).toEqual({ PATH: "/usr/bin", HOME: "/home/x", CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" })
   })
 })
 
