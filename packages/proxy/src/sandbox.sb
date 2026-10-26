@@ -1,14 +1,21 @@
 ;; Orbit's second wall around every proxied command (exec.ts). The command policy
-;; (policy.ts) has already allowed the argv; this profile holds even if the policy is
-;; wrong about a program: nothing the agent runs may write a file, open a socket, or
-;; read Orbit's secrets.
+;; (policy.ts) has already allowed the argv; this profile holds even if the policy, or
+;; git's handling of a repo's own config, is wrong about what a program does. It is an
+;; allowlist: a command may exec only the allowlisted tools, read only the roots and
+;; the system paths those tools need, and never write a file or open a socket.
 ;;
-;; Parameters, passed by exec.ts with -D:
-;;   HOME        the user's home directory, realpath'd
-;;   ORBIT_HOME  Orbit's data directory (~/.orbit unless ORBIT_HOME is set), realpath'd
+;; This file is a template. exec.ts fills the two marker lines (each alone on its
+;; line, below) per run, naming every path through a parameter (`-D NAME=value`,
+;; read with `(param "NAME")`), so no path is ever spliced into the profile text:
+;;   ;;@EXEC  (allow process-exec ...) for each allowlisted tool binary, resolved to
+;;           its real path, and git's exec-path (git-core)
+;;   ;;@READ  (allow file-read* ...) for each root, each tool binary and git's install
+;;           prefix (templates, share)
+;; Fixed parameters: HOME and ORBIT_HOME, both realpath'd.
 ;;
-;; Verified on macOS 26: git (log, status, diff, blame, for-each-ref, shortlog,
-;; ls-files), ls, cat, find, grep, wc, file, stat, du, head and tail all run under it.
+;; Verified on macOS 26 with Xcode's git: git log, status, diff, blame, for-each-ref,
+;; shortlog and ls-files, and ls, cat, find, grep, wc, file, stat, du, head and tail
+;; all run under the generated profile.
 
 (version 1)
 (allow default)
@@ -22,7 +29,36 @@
 (deny file-write*)
 (allow file-write-data (literal "/dev/null"))
 
-;; Reads that must fail even inside a root:
+;; Exec only what the policy allows. A repo-configured helper (a filter driver, a
+;; textconv, gpg, ssh, sh, perl) cannot start, so it cannot read or fork anything.
+(deny process-exec*)
+;;@EXEC
+
+;; Reads: the roots and the system, nothing else in the home directory. Metadata
+;; (stat, realpath of ancestors) stays readable everywhere: git's repository discovery
+;; and getcwd need it, and it carries no file contents.
+;; - "/" itself: dyld and every tool abort (SIGABRT) without it.
+;; - /usr, /bin, /System: the tools, their libraries, the dyld cache, file(1)'s magic,
+;;   locales. /private/var/db/timezone: the zoneinfo /etc/localtime points into.
+;; - The user's global git ignore and attributes files: without them git warns on
+;;   every status and blame. They hold patterns, not secrets, and the global config
+;;   that could name a program (GIT_CONFIG_GLOBAL) is /dev/null.
+(deny file-read*)
+(allow file-read-metadata)
+(allow file-read*
+  (literal "/")
+  (subpath "/usr")
+  (subpath "/bin")
+  (subpath "/System")
+  (subpath "/private/var/db/timezone")
+  (literal "/dev/null")
+  (literal "/dev/urandom")
+  (literal "/dev/random")
+  (literal (string-append (param "HOME") "/.config/git/ignore"))
+  (literal (string-append (param "HOME") "/.config/git/attributes")))
+;;@READ
+
+;; Reads that must fail even inside a root (later rules win):
 ;; - objects/info/alternates points git's object store at another repository, which
 ;;   could sit outside the roots (the policy cannot see this file being followed).
 ;; - Orbit's secrets and OAuth tokens (at ORBIT_HOME and at the default ~/.orbit, in

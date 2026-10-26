@@ -147,6 +147,22 @@ function resolveReal(arg: string, base: string): string {
   return cur
 }
 
+// For exec.ts: does a path git will read (from repo config) resolve inside the roots?
+export function resolvesInside(arg: string, base: string, roots: string[]): boolean {
+  try {
+    const real = roots.flatMap((r) => {
+      try {
+        return [realpathSync.native(r)]
+      } catch {
+        return []
+      }
+    })
+    return contained(resolveReal(arg, base), real)
+  } catch {
+    return false
+  }
+}
+
 function checkPath(arg: string, ctx: Ctx, base = ctx.base): string {
   const real = resolveReal(arg, base)
   if (!contained(real, ctx.roots)) refuse(`"${arg}" resolves outside the venture's folders (${ctx.roots.join(", ")}); only paths inside them can be read`)
@@ -314,7 +330,7 @@ const has = (p: Parsed, ...names: string[]) => p.opts.some((o) => names.includes
 // Diff rendering: only for subcommands that get --no-ext-diff --no-textconv.
 const DIFF = spec(`
   -p -u --patch -s --no-patch --raw --patch-with-raw --patch-with-stat -t --stat=? --compact-summary
-  --numstat --shortstat --dirstat=? --cumulative --summary --name-only --name-status --submodule=?
+  --numstat --shortstat --dirstat=? --cumulative --summary --name-only --name-status
   --color=? --no-color --color-moved=? --no-color-moved --color-moved-ws= --no-color-moved-ws
   --word-diff=? --word-diff-regex=~ --color-words=? --no-renames --rename-empty --no-rename-empty
   --check --full-index --binary --abbrev=? -B=? --break-rewrites=? -M=? --find-renames=? -C=?
@@ -322,7 +338,7 @@ const DIFF = spec(`
   --find-object= --pickaxe-all --pickaxe-regex -R --relative=? --no-relative -a --text
   --ignore-cr-at-eol --ignore-space-at-eol -b --ignore-space-change -w --ignore-all-space
   --ignore-blank-lines -I=~ --ignore-matching-lines=~ --inter-hunk-context=# -W --function-context
-  --exit-code --quiet --ignore-submodules=? --src-prefix= --dst-prefix= --no-prefix --default-prefix
+  --exit-code --quiet --src-prefix= --dst-prefix= --no-prefix --default-prefix
   --line-prefix= --ita-invisible-in-index -U=# --unified=# --minimal --patience --histogram
   --anchored=~ --diff-algorithm= --indent-heuristic --no-indent-heuristic -z --no-ext-diff
   --no-textconv --output-indicator-new= --output-indicator-old= --output-indicator-context=
@@ -356,11 +372,15 @@ const DIFF_GUARDS = ["--no-ext-diff", "--no-textconv"]
 const GIT: Record<string, GitSub> = {
   log: { spec: LOG, count: true, guards: DIFF_GUARDS },
   show: { spec: LOG, guards: DIFF_GUARDS },
-  diff: { spec: { ...DIFF, ...spec("--cached --staged --merge-base -0 -1 -2 -3 --base --ours --theirs") }, guards: DIFF_GUARDS },
+  diff: {
+    spec: { ...DIFF, ...spec("--cached --staged --merge-base -0 -1 -2 -3 --base --ours --theirs") },
+    guards: [...DIFF_GUARDS, "--ignore-submodules=all"],
+  },
   status: {
     spec: spec(`-s --short -b --branch --show-stash --porcelain=? --long -u=? --untracked-files=?
-      --ignore-submodules=? --ignored=? -z --column=? --no-column --ahead-behind --no-ahead-behind --renames
+      --ignored=? -z --column=? --no-column --ahead-behind --no-ahead-behind --renames
       --no-renames --find-renames=?`),
+    guards: ["--ignore-submodules=all"],
   },
   // No -d/-D/-m/-M/-c/-C/-f/-u/--set-upstream-to/--unset-upstream/--edit-description/--track.
   branch: {
@@ -389,7 +409,7 @@ const GIT: Record<string, GitSub> = {
   "ls-files": {
     spec: spec(`-c --cached -d --deleted -m --modified -o --others -i --ignored -s --stage -u --unmerged -k --killed
       -z --directory --no-empty-directory --eol --exclude-standard --error-unmatch --full-name
-      --recurse-submodules --abbrev=? --debug --deduplicate -t -v -f --format= --sparse -x=~ --exclude=~ --with-tree=`),
+      --abbrev=? --debug --deduplicate -t -v -f --format= --sparse -x=~ --exclude=~ --with-tree=`),
   },
   blame: {
     spec: spec(`-b --root --show-stats -L=~ -l -t -s -e --show-email -w -M=? -C=? -n --show-number -f --show-name
@@ -423,6 +443,20 @@ const GIT: Record<string, GitSub> = {
 // - safe.bareRepository=explicit: without it, a committed directory holding HEAD and a
 //   commondir is an implicit bare repo whose refs and objects can come from a repo
 //   outside the roots. Linked worktrees are unaffected.
+// - submodule.recurse=false and diff.ignoreSubmodules=all, plus --ignore-submodules=all
+//   on status and diff: status and diff otherwise recurse into submodules, whose own
+//   config (.git/modules/<sm>/config) names filter drivers that exec.ts never sees, so
+//   their clean filters ran (verified with a marker). diff.ignoreSubmodules alone
+//   already stops it; the flag is there because a later --ignore-submodules would win,
+//   which is also why that option and --submodule are not in any table.
+// - mailmap.file= and mailmap.blob= (verified: the empty value stops the mapping for
+//   %aN, shortlog and blame); otherwise the repo config can point the mailmap at any
+//   readable file. log.mailmap=false does not stop %aN by itself but turns off the
+//   default mapping in log's own output.
+// blame.ignoreRevsFile cannot be reset this way: git sorts the list, parses every
+// file in it and dies on the first bad line before an empty entry clears anything
+// (verified, for -c and for --ignore-revs-file=). exec.ts refuses a repo whose
+// ignoreRevsFile resolves outside the roots instead.
 // core.worktree cannot be overridden with -c (git reads it from the repo during setup),
 // so checkGit passes --work-tree=<repository top> instead; verified to override it.
 const REFLOG_WRITES = ["expire", "delete", "drop", "write"]
@@ -430,6 +464,8 @@ const REFLOG_WRITES = ["expire", "delete", "drop", "write"]
 export const GIT_PREFIX: readonly string[] = [
   "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "log.showSignature=false",
   "-c", "core.hooksPath=/dev/null", "-c", "format.pretty=medium", "-c", "safe.bareRepository=explicit",
+  "-c", "submodule.recurse=false", "-c", "diff.ignoreSubmodules=all",
+  "-c", "log.mailmap=false", "-c", "mailmap.file=", "-c", "mailmap.blob=",
 ]
 
 const BUILTIN_PRETTY = new Set(["oneline", "short", "medium", "full", "fuller", "reference", "raw", "email", "mboxrd"])

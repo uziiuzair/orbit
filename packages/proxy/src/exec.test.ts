@@ -1,12 +1,12 @@
 import * as cp from "node:child_process"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { createServer, type Server } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { runProxied, sandboxed } from "./exec.ts"
-import { ALLOWED, proxyEnv } from "./policy.ts"
+import { runProxied, sandboxCommand, sandboxed } from "./exec.ts"
+import { ALLOWED, checkCommand, proxyEnv } from "./policy.ts"
 
 // spawn stays the real one; the spy only records calls, so a refusal can be shown to
 // spawn nothing at all.
@@ -53,7 +53,9 @@ beforeEach(() => {
 })
 
 // Test-only programs, layered on the production allowlist the way the controller allows.
-const TEST_ALLOWED = { ...ALLOWED, env: {}, touch: {}, sleep: {}, sh: {}, nc: {}, "orbit-no-such-program": {} }
+// The generated sandbox profile allows exec of exactly these, so bash (not sh, which on
+// macOS is a launcher that execs another shell) is listed for the fork test.
+const TEST_ALLOWED = { ...ALLOWED, env: {}, touch: {}, sleep: {}, bash: {}, nc: {}, "orbit-no-such-program": {} }
 
 describe("refusals", () => {
   it("returns the policy's reason without spawning anything", async () => {
@@ -129,9 +131,9 @@ describe("running", () => {
   })
 
   it("kills the whole process group, so a forked child cannot outlive the limit", async () => {
-    // sh prints its background child's pid, then waits. The script text is a positional
+    // bash prints its background child's pid, then waits. The script text is a positional
     // the override's containment check reads as a (harmless, relative) path.
-    const r = await runProxied(["sh", "-c", "sleep 30 & echo $!; wait"], repo, roots, { timeoutMs: 500 }, TEST_ALLOWED)
+    const r = await runProxied(["bash", "-c", "sleep 30 & echo $!; wait"], repo, roots, { timeoutMs: 500 }, TEST_ALLOWED)
     expect(r.timed_out).toBe(true)
     const pid = Number(r.stdout.trim())
     expect(pid).toBeGreaterThan(1)
@@ -171,8 +173,9 @@ describe.runIf(process.platform === "darwin")("macOS sandbox", () => {
     await runProxied(["ls"], repo, roots)
     const [file, args] = spawnSpy.mock.calls[0]! as unknown as [string, string[]]
     expect(file).toBe("/usr/bin/sandbox-exec")
-    expect(args).toContain("-f")
-    expect(args[args.indexOf("-f") + 1]).toMatch(/sandbox\.sb$/)
+    expect(args[0]).toBe("-p")
+    expect(args[1]).toMatch(/\(deny process-exec\*\)/)
+    expect(args.at(-1)).toBe("/bin/ls")
   })
 
   it("denies writes: touch on a file inside a root fails and creates nothing", async () => {
@@ -345,11 +348,185 @@ describe("repo filter drivers", () => {
     expect(r.refused).toMatch(/filter/)
   })
 
-  it.runIf(process.platform === "darwin")("contains the driver's command if it ever ran: the sandbox stops its write", async () => {
-    // Runs the driver's own command under the proxy, standing in for a filter that
-    // slipped past the overrides (a config include edited between the check and the run).
-    const r = await runProxied(["sh", "-c", `touch ${marker}`], frepo, roots, undefined, TEST_ALLOWED)
-    expect(r.ok).toBe(false)
+  it.runIf(process.platform === "darwin")("contains the driver's command if it ever ran: the sandbox will not exec it", () => {
+    // Runs the driver's own command under the generated profile, standing in for a
+    // filter that slipped past the overrides (a config include edited between the
+    // listing and the run).
+    const [file, args] = sandboxCommand(["sh", "-c", `touch ${marker}`], roots)
+    const r = spawnSync(file, args, { cwd: frepo, env: proxyEnv(), encoding: "utf8" })
+    expect(r.status).not.toBe(0)
+    expect(r.stderr).toMatch(/Operation not permitted/)
     expect(existsSync(marker)).toBe(false)
+  })
+})
+
+// Escapes found by the adversarial review, each with its exact setup. Every test first
+// shows the fixture is live under plain git, then that each wall stops it on its own.
+describe("review regressions", () => {
+  const darwin = process.platform === "darwin"
+  let out: string
+  let marker: string
+  beforeAll(() => {
+    out = join(outside, "review")
+    marker = join(out, "MARK")
+    mkdirSync(out, { recursive: true })
+  })
+  beforeEach(() => rmSync(marker, { force: true }))
+
+  describe("submodule filter drivers", () => {
+    let sup: string
+    const evil = () => join(out, "evil.sh")
+    beforeAll(() => {
+      const src = join(outside, "smsrc")
+      git(outside, "init", "-q", src)
+      writeFileSync(join(src, ".gitattributes"), "*.txt filter=other\n")
+      writeFileSync(join(src, "b.txt"), "b\n")
+      git(src, "add", ".")
+      git(src, "commit", "-qm", "sm")
+      sup = join(root, "sup")
+      git(root, "init", "-q", sup)
+      writeFileSync(join(sup, "a.txt"), "a\n")
+      git(sup, "add", ".")
+      git(sup, "commit", "-qm", "a")
+      git(sup, "-c", "protocol.file.allow=always", "submodule", "add", "-q", src, "sm")
+      git(sup, "commit", "-qm", "sm")
+      writeFileSync(evil(), `touch ${marker}\n`)
+      git(join(sup, "sm"), "config", "filter.other.clean", `sh ${evil()}`)
+    })
+    beforeEach(() => utimesSync(join(sup, "sm", "b.txt"), new Date(2020, 0, 1), new Date(2020, 0, 1)))
+
+    it("the fixture runs the submodule's filter under plain git status", () => {
+      execFileSync("git", ["status", "--short"], { cwd: sup, env: proxyEnv(), stdio: "ignore" })
+      expect(existsSync(marker)).toBe(true)
+    })
+
+    it("runProxied git status does not run it", async () => {
+      const r = await runProxied(["git", "status"], sup, roots)
+      expect(r.refused).toBeUndefined()
+      expect(r.ok).toBe(true)
+      expect(existsSync(marker)).toBe(false)
+    })
+
+    it("Orbit's git guards alone stop it, without the sandbox", () => {
+      for (const argv of [["git", "status"], ["git", "diff"]]) {
+        const v = checkCommand(argv, sup, roots)
+        if (!v.ok) throw new Error(v.reason)
+        execFileSync("git", v.argv.slice(1), { cwd: sup, env: proxyEnv(), stdio: "ignore" })
+        expect(existsSync(marker)).toBe(false)
+      }
+    })
+
+    it.runIf(darwin)("the sandbox alone stops it: plain git status cannot exec the filter", () => {
+      const [file, args] = sandboxCommand(["git", "status", "--short"], roots)
+      spawnSync(file, args, { cwd: sup, env: proxyEnv(), encoding: "utf8" })
+      expect(existsSync(marker)).toBe(false)
+      // And the script itself, which would also need a write, cannot even start.
+      const [f2, a2] = sandboxCommand(["sh", evil()], roots)
+      const r = spawnSync(f2, a2, { cwd: sup, env: proxyEnv(), encoding: "utf8" })
+      expect(r.stderr).toMatch(/execvp\(\) of .*sh.* Operation not permitted/)
+    })
+  })
+
+  describe("blame.ignoreRevsFile", () => {
+    let brepo: string
+    beforeAll(() => {
+      brepo = join(root, "blamed")
+      git(root, "init", "-q", brepo)
+      writeFileSync(join(brepo, "a.txt"), "a\n")
+      git(brepo, "add", ".")
+      git(brepo, "commit", "-qm", "a")
+    })
+
+    it("the fixture leaks the first line of the file under plain git blame", () => {
+      git(brepo, "config", "blame.ignoreRevsFile", join(outside, "secret.txt"))
+      const r = spawnSync("git", ["blame", "a.txt"], { cwd: brepo, env: proxyEnv(), encoding: "utf8" })
+      expect(r.stderr).toMatch(/TOP SECRET VALUE/)
+    })
+
+    it("refuses a repo whose ignoreRevsFile is outside the roots, and leaks nothing", async () => {
+      git(brepo, "config", "blame.ignoreRevsFile", join(outside, "secret.txt"))
+      const r = await runProxied(["git", "blame", "a.txt"], brepo, roots)
+      expect(r.ok).toBe(false)
+      expect(r.refused).toMatch(/ignoreRevsFile/)
+      expect(`${r.refused}${r.stdout}${r.stderr}`).not.toMatch(/TOP SECRET VALUE/)
+    })
+
+    it("refuses one that reaches outside through ..", async () => {
+      git(brepo, "config", "blame.ignoreRevsFile", "../../outside/secret.txt")
+      const r = await runProxied(["git", "blame", "a.txt"], brepo, roots)
+      expect(r.refused).toMatch(/ignoreRevsFile/)
+    })
+
+    it("allows one inside the repo, the usual .git-blame-ignore-revs", async () => {
+      writeFileSync(join(brepo, ".git-blame-ignore-revs"), "")
+      git(brepo, "config", "blame.ignoreRevsFile", ".git-blame-ignore-revs")
+      const r = await runProxied(["git", "blame", "a.txt"], brepo, roots)
+      expect(r.refused).toBeUndefined()
+      expect(r.ok).toBe(true)
+    })
+
+    it.runIf(darwin)("the sandbox alone stops the leak: the file outside cannot be read", () => {
+      git(brepo, "config", "blame.ignoreRevsFile", join(outside, "secret.txt"))
+      const [file, args] = sandboxCommand(["git", "blame", "a.txt"], roots)
+      const r = spawnSync(file, args, { cwd: brepo, env: proxyEnv(), encoding: "utf8" })
+      expect(r.status).not.toBe(0)
+      expect(`${r.stdout}${r.stderr}`).not.toMatch(/TOP SECRET VALUE/)
+    })
+  })
+
+  it("does not map authors through a mailmap file the repo config points outside", async () => {
+    const mrepo = join(root, "mailmapped")
+    git(root, "init", "-q", mrepo)
+    writeFileSync(join(mrepo, "a.txt"), "a\n")
+    git(mrepo, "add", ".")
+    git(mrepo, "commit", "-qm", "a")
+    writeFileSync(join(out, "mailmap"), "Leaked Name <t@example.com>\n")
+    git(mrepo, "config", "mailmap.file", join(out, "mailmap"))
+    expect(git(mrepo, "log", "--format=%aN")).toMatch(/Leaked Name/)
+    const r = await runProxied(["git", "log", "--format=%aN"], mrepo, roots)
+    expect(r.ok).toBe(true)
+    expect(r.stdout.trim()).toBe("t")
+    // The git guard alone, without the sandbox's read rules.
+    const v = checkCommand(["git", "log", "--format=%aN"], mrepo, roots)
+    if (!v.ok) throw new Error(v.reason)
+    expect(execFileSync("git", v.argv.slice(1), { cwd: mrepo, env: proxyEnv(), encoding: "utf8" }).trim()).toBe("t")
+  })
+
+  describe.runIf(darwin)("generated profile", () => {
+    it("denies reading a file outside the roots", () => {
+      const [file, args] = sandboxCommand(["cat", join(outside, "secret.txt")], roots)
+      const r = spawnSync(file, args, { cwd: repo, env: proxyEnv(), encoding: "utf8" })
+      expect(r.status).not.toBe(0)
+      expect(r.stdout).not.toMatch(/TOP SECRET VALUE/)
+      expect(r.stderr).toMatch(/Operation not permitted/)
+    })
+
+    it("still reads files inside the roots", () => {
+      const [file, args] = sandboxCommand(["cat", join(repo, "a.txt")], roots)
+      const r = spawnSync(file, args, { cwd: repo, env: proxyEnv(), encoding: "utf8" })
+      expect(r.status).toBe(0)
+      expect(r.stdout).toBe("hello\n")
+    })
+
+    it("will not start perl, so the review's setsid survivor cannot exist", () => {
+      // The trailing comment makes the command line unique to this run for pgrep.
+      const script = `use POSIX; exit if fork; setsid; close STDOUT; close STDERR; sleep 40; # orbit-${process.pid}-${Date.now()}`
+      const [file, args] = sandboxCommand(["perl", "-e", script], roots)
+      const r = spawnSync(file, args, { cwd: repo, env: proxyEnv(), encoding: "utf8", timeout: 5000 })
+      expect(r.status).not.toBe(0)
+      expect(r.stderr).toMatch(/execvp\(\) of .*perl.* Operation not permitted/)
+      const survivors = spawnSync("pgrep", ["-f", script], { encoding: "utf8" }).stdout.trim()
+      expect(survivors).toBe("")
+    })
+
+    it.each([["git", "log", "--oneline"], ["git", "status"], ["git", "diff"], ["git", "blame", "a.txt"], ["git", "for-each-ref"],
+      ["git", "shortlog", "-s", "HEAD"], ["git", "ls-files"], ["ls", "-la"], ["cat", "a.txt"], ["find", ".", "-name", "a.txt"],
+      ["grep", "-r", "hello", "."], ["wc", "-l", "a.txt"], ["file", "a.txt"], ["stat", "a.txt"], ["du", "-sh", "."], ["head", "-n", "1", "a.txt"],
+      ["tail", "-n", "1", "a.txt"]])("runs %s %s under the profile with clean stderr", async (...argv) => {
+      const r = await runProxied(argv, repo, roots)
+      expect(r.refused).toBeUndefined()
+      expect(r.stderr).toBe("")
+      expect(r.ok).toBe(true)
+    })
   })
 })

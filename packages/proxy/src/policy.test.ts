@@ -59,6 +59,8 @@ function allowed(argv: string[], cwd = repo): string[] {
 const ORBIT_CONFIG = [
   "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "log.showSignature=false",
   "-c", "core.hooksPath=/dev/null", "-c", "format.pretty=medium", "-c", "safe.bareRepository=explicit",
+  "-c", "submodule.recurse=false", "-c", "diff.ignoreSubmodules=all",
+  "-c", "log.mailmap=false", "-c", "mailmap.file=", "-c", "mailmap.blob=",
 ]
 // Orbit's prefix for a git command run in `top`'s repository.
 const gp = (top = repo) => ["git", ...ORBIT_CONFIG, `--work-tree=${top}`]
@@ -68,26 +70,28 @@ describe("git normalisation", () => {
     expect(allowed(["git", "log", "--oneline", "-20"])).toEqual([
       "git", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "log.showSignature=false",
       "-c", "core.hooksPath=/dev/null", "-c", "format.pretty=medium", "-c", "safe.bareRepository=explicit",
+      "-c", "submodule.recurse=false", "-c", "diff.ignoreSubmodules=all",
+      "-c", "log.mailmap=false", "-c", "mailmap.file=", "-c", "mailmap.blob=",
       `--work-tree=${repo}`,
       "log", "--no-ext-diff", "--no-textconv", "--oneline", "-20",
     ])
   })
 
   it("passes the repository top as the work tree from a subdirectory", () => {
-    expect(allowed(["git", "status"], join(repo, "src"))).toEqual([...gp(), "status"])
+    expect(allowed(["git", "status"], join(repo, "src"))).toEqual([...gp(), "status", "--ignore-submodules=all"])
   })
 
   it("adds the diff guards to show and diff", () => {
     expect(allowed(["git", "show", "HEAD"])).toEqual([...gp(), "show", "--no-ext-diff", "--no-textconv", "HEAD"])
-    expect(allowed(["git", "diff", "main..feat", "--stat"])).toEqual([...gp(), "diff", "--no-ext-diff", "--no-textconv", "main..feat", "--stat"])
+    expect(allowed(["git", "diff", "main..feat", "--stat"])).toEqual([...gp(), "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "main..feat", "--stat"])
   })
 
   it("adds --no-textconv to blame, which runs textconv filters by default", () => {
     expect(allowed(["git", "blame", "src/a.ts"])).toEqual([...gp(), "blame", "--no-textconv", "src/a.ts"])
   })
 
-  it("adds nothing after subcommands that never diff", () => {
-    expect(allowed(["git", "status", "--short"])).toEqual([...gp(), "status", "--short"])
+  it("adds --ignore-submodules=all to status, and nothing after subcommands that never diff", () => {
+    expect(allowed(["git", "status", "--short"])).toEqual([...gp(), "status", "--ignore-submodules=all", "--short"])
     expect(allowed(["git", "rev-parse", "HEAD~3"])).toEqual([...gp(), "rev-parse", "HEAD~3"])
   })
 
@@ -102,7 +106,7 @@ describe("git normalisation", () => {
   })
 
   it("keeps an agent -C inside the roots after Orbit's flags", () => {
-    expect(allowed(["git", "-C", "src", "status"])).toEqual([...gp(), "-C", "src", "status"])
+    expect(allowed(["git", "-C", "src", "status"])).toEqual([...gp(), "-C", "src", "status", "--ignore-submodules=all"])
   })
 })
 
@@ -566,5 +570,17 @@ describe("allowlist override", () => {
 
   it("refuses a production program the override leaves out", () => {
     expect(checkCommand(["ls"], repo, roots, { cat: {} }).ok).toBe(false)
+  })
+})
+
+describe("submodules", () => {
+  it.each([
+    ["git", "status", "--ignore-submodules=none"],
+    ["git", "diff", "--ignore-submodules=dirty"],
+    ["git", "log", "-p", "--ignore-submodules=none"],
+    ["git", "diff", "--submodule=diff"],
+    ["git", "ls-files", "--recurse-submodules"],
+  ])("refuses %s %s %s, which would undo Orbit's submodule guard", (...argv) => {
+    refused(argv)
   })
 })

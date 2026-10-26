@@ -146,7 +146,11 @@ importers:
         specifier: ^9.6.0
         version: 9.6.0
 
-  packages/proxy: {}
+  packages/proxy:
+    dependencies:
+      '@orbit/db':
+        specifier: workspace:*
+        version: link:../db
 
 packages:
 
