@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { attribute, finishRun, outDir, startRun, syncVentures, unattributedEvents, utcDate, type DB } from "@orbit/db"
+import { attribute, finishRun, outDir, startRun, syncVentures, unattributedEvents, utcDate, type DB, type EventRow } from "@orbit/db"
 import { buildLadder, loadVentures, type VentureConfig } from "@orbit/attribute"
 import { collectGit } from "@orbit/collectors"
 
@@ -45,6 +45,34 @@ export function runStage(stage: Stage, ctx: PipelineContext): StageResult {
   finishRun(ctx.db, run.id, result.status, result.summary)
   log(`stage ${stage} ${result.status}`, result.summary)
   return result
+}
+
+/**
+ * Re-decide every live path attribution against the current ventures.yml,
+ * after the founder moved or split a folder. Only `rule:path` rows are redone:
+ * a trailer or a founder correction outranks a folder and must stand. The
+ * ladder supersedes rather than deletes, so the old call stays as history.
+ * Returns how many events changed venture.
+ */
+export function reattributeVenture(db: DB, ventures: VentureConfig[]): number {
+  const ladder = buildLadder(ventures)
+  const live = db
+    .prepare(
+      `SELECT e.*, ev.venture_id AS current_venture FROM events e
+       JOIN event_ventures ev ON ev.event_id = e.event_id AND ev.superseded_by IS NULL
+       WHERE ev.method = 'rule:path'`
+    )
+    .all() as (EventRow & { current_venture: string })[]
+  let changed = 0
+  db.transaction(() => {
+    for (const row of live) {
+      const a = ladder.decide(row)
+      if (a.venture_id === row.current_venture) continue
+      attribute(db, { event_id: row.event_id, ...a })
+      changed++
+    }
+  })()
+  return changed
 }
 
 export function runAll(ctx: PipelineContext): StageResult[] {

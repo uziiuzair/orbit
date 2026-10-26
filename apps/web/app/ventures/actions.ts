@@ -1,8 +1,10 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
-import { addVenture, editVentures, loadVentures, setTracked, unclaimedRepos, type VentureConfig } from "@orbit/attribute"
+import { addVenture, editVentures, loadVentures, moveFolder, setTracked, splitFolder, unclaimedRepos, type VentureConfig } from "@orbit/attribute"
+import { open } from "@orbit/db"
 import { loadConfig } from "@orbit/daemon/config"
+import { reattributeVenture } from "@orbit/daemon/pipeline"
 import { collectNow } from "../../lib/live"
 import { venturesError } from "../../lib/roster"
 
@@ -41,5 +43,36 @@ export async function trackRepo(folder: string): Promise<void> {
   const base = root.replace(/\/+$/, "")
   editVentures((text) => addVenture(text, id, [`${base}/${folder}`]))
   collectNow()
+  refresh()
+}
+
+/** Past decisions follow the new folders; the ladder supersedes, so nothing is lost. */
+function reattribute(): void {
+  const db = open()
+  try {
+    reattributeVenture(db, ventures())
+  } finally {
+    db.close()
+  }
+}
+
+/** The folder must be one `from` really claims, which the edit itself checks against the file. */
+export async function moveFolderAction(folder: string, from: string, to: string): Promise<void> {
+  const known = ventures()
+  if (!known.some((v) => v.id === from)) throw new Error(`unknown venture ${from}`)
+  if (!known.some((v) => v.id === to)) throw new Error(`unknown venture ${to}`)
+  editVentures((text) => moveFolder(text, folder, from, to))
+  collectNow()
+  reattribute()
+  refresh()
+}
+
+export async function splitFolderAction(folder: string, from: string, newId: string): Promise<void> {
+  const known = ventures()
+  if (!known.some((v) => v.id === from)) throw new Error(`unknown venture ${from}`)
+  if (known.some((v) => v.id === newId)) throw new Error(`venture ${newId} already exists`)
+  editVentures((text) => splitFolder(text, folder, from, newId))
+  collectNow()
+  reattribute()
   refresh()
 }

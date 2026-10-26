@@ -2,9 +2,10 @@
 
 import Link from "next/link"
 import { useState, useTransition } from "react"
-import { setTrack, trackRepo } from "../../app/ventures/actions"
+import { moveFolderAction, setTrack, splitFolderAction, trackRepo } from "../../app/ventures/actions"
 import type { RosterRow } from "../../lib/data"
 import { folderLabel } from "../../lib/roster.ts"
+import FolderEditor from "./FolderEditor"
 import OrbitMark from "./OrbitMark"
 import Ribbon from "./Ribbon"
 
@@ -29,6 +30,7 @@ export default function Roster({
   const [pending, startTransition] = useTransition()
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [editing, setEditing] = useState<string | null>(null)
 
   const run = (key: string, fn: () => Promise<void>) => {
     setBusy(key)
@@ -62,7 +64,15 @@ export default function Roster({
               <OrbitMark id={r.id} ring={r.ring} drift={r.drift} quiet={r.quiet} track={r.track} silent={silent} />
               <div className="r-name">
                 <Link href={`/v/${r.id}`}>{r.name}</Link>
-                <small title={r.folders.join("\n")}>{folderLabel(r.folders)}</small>
+                <button
+                  type="button"
+                  className="r-folders-toggle"
+                  aria-expanded={editing === r.id}
+                  title={r.folders.join("\n")}
+                  onClick={() => setEditing(editing === r.id ? null : r.id)}
+                >
+                  {folderLabel(r.folders)}
+                </button>
               </div>
               <Ribbon counts={r.ribbon} levels={r.levels} now={now} />
               <Status text={status} tone={working ? "time" : r.track && r.quiet ? "time" : undefined} />
@@ -77,6 +87,22 @@ export default function Roster({
               >
                 <span />
               </button>
+              {editing === r.id && (
+                <FolderEditor
+                  id={r.id}
+                  folders={r.folders}
+                  others={rows.filter((o) => o.id !== r.id).map((o) => ({ id: o.id, name: o.name }))}
+                  disabled={pending}
+                  onMove={(folder, to) => {
+                    setEditing(null)
+                    run(r.id, () => moveFolderAction(folder, r.id, to))
+                  }}
+                  onSplit={(folder, newId) => {
+                    setEditing(null)
+                    run(r.id, () => splitFolderAction(folder, r.id, newId))
+                  }}
+                />
+              )}
             </li>
           )
         })}

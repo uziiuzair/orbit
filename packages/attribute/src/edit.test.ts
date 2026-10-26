@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { addVenture, setTracked, unclaimedRepos } from "./edit.ts"
+import { addVenture, moveFolder, setTracked, splitFolder, unclaimedRepos } from "./edit.ts"
 import { parseVentures } from "./ventures.ts"
 
 const YML = `# my notes stay
@@ -46,5 +46,53 @@ describe("ventures.yml edits", () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  describe("folders", () => {
+    const TWO = `# top
+ventures:
+  arlo:
+    folders: ["~/ooozzy/arlo*"] # glob
+  persona:
+    name: Persona Co
+    status: paused
+    folders:
+      - ~/ooozzy/persona # the app
+`
+
+    it("moves a folder, removes the emptied venture and keeps comments", () => {
+      const out = moveFolder(TWO, "~/ooozzy/persona", "persona", "arlo")
+      const v = parseVentures(out)
+      expect(v.map((x) => x.id)).toEqual(["arlo"])
+      expect(v[0]!.folders).toEqual(["~/ooozzy/arlo*", "~/ooozzy/persona"])
+      expect(out).toContain("# top")
+      expect(out).toContain("# glob")
+      expect(out).not.toContain("Persona Co")
+    })
+
+    it("keeps a venture that still has folders", () => {
+      const yml = TWO.replace("- ~/ooozzy/persona # the app", "- ~/ooozzy/persona # the app\n      - ~/ooozzy/persona-2")
+      const v = parseVentures(moveFolder(yml, "~/ooozzy/persona", "persona", "arlo"))
+      expect(v.find((x) => x.id === "persona")).toMatchObject({ name: "Persona Co", folders: ["~/ooozzy/persona-2"] })
+    })
+
+    it("splits a folder out of a glob and keeps the glob", () => {
+      const out = splitFolder(TWO, "~/ooozzy/arlo-vault", "arlo", "arlo-vault")
+      const v = parseVentures(out)
+      expect(v.find((x) => x.id === "arlo")!.folders).toEqual(["~/ooozzy/arlo*"])
+      expect(v.find((x) => x.id === "arlo-vault")).toMatchObject({ name: "Arlo Vault", folders: ["~/ooozzy/arlo-vault"] })
+      expect(out).toContain("# top")
+      expect(out).toContain("# glob")
+    })
+
+    it("refuses unknown folders and ventures, duplicates and bad slugs", () => {
+      expect(() => moveFolder(TWO, "~/ooozzy/nope", "persona", "arlo")).toThrow(/not one of/)
+      expect(() => moveFolder(TWO, "~/ooozzy/persona", "ghost", "arlo")).toThrow(/no venture/)
+      expect(() => moveFolder(TWO, "~/ooozzy/persona", "persona", "ghost")).toThrow(/no venture/)
+      expect(() => moveFolder(TWO, "~/ooozzy/persona", "persona", "persona")).toThrow(/already/)
+      expect(() => splitFolder(TWO, "~/ooozzy/nope", "arlo", "nope")).toThrow(/not one of/)
+      expect(() => splitFolder(TWO, "~/ooozzy/arlo-x", "arlo", "persona")).toThrow(/exists/)
+      expect(() => splitFolder(TWO, "~/ooozzy/arlo-x", "arlo", "Bad Id")).toThrow(/slug/)
+    })
   })
 })

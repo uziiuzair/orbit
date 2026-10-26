@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { parseDocument } from "yaml"
+import { parseDocument, type Document } from "yaml"
 import { expandHome } from "@orbit/db"
 import { globMatcher, parseVentures, titleCase, venturesPath, type VentureConfig } from "./ventures.ts"
 
@@ -27,6 +27,59 @@ export function addVenture(text: string, id: string, folders: string[], name: st
   const doc = parseDocument(text)
   if (doc.hasIn(["ventures", id])) throw new Error(`venture "${id}" already exists`)
   doc.setIn(["ventures", id], doc.createNode({ name, folders }))
+  const out = doc.toString()
+  parseVentures(out)
+  return out
+}
+
+/**
+ * Where `folder` is claimed in `from`: literally (it is one of the listed
+ * folders) or through a glob that covers it. Anything else is a stale click.
+ */
+function claim(doc: Document, from: string, folder: string): { literal: number } {
+  if (!doc.hasIn(["ventures", from])) throw new Error(`no venture "${from}" in ventures.yml`)
+  const folders = ((doc.getIn(["ventures", from, "folders"]) as { toJSON(): string[] } | undefined)?.toJSON() ?? []) as string[]
+  const literal = folders.indexOf(folder)
+  if (literal === -1 && !folders.some((g) => globMatcher(g)(expandHome(folder)))) {
+    throw new Error(`"${folder}" is not one of ${from}'s folders`)
+  }
+  return { literal }
+}
+
+/** Take the folder out of `from` when it was listed literally; a venture left with no folders goes entirely. */
+function release(doc: Document, from: string, literal: number): void {
+  if (literal === -1) return
+  doc.deleteIn(["ventures", from, "folders", literal])
+  const left = doc.getIn(["ventures", from, "folders"]) as { items: unknown[] } | undefined
+  if (!left || left.items.length === 0) doc.deleteIn(["ventures", from])
+}
+
+/**
+ * Move a folder to another venture. A folder that only a glob covers is added
+ * to the target and the glob stays: the ladder's longest-prefix rule routes it.
+ */
+export function moveFolder(text: string, folder: string, from: string, to: string): string {
+  const doc = parseDocument(text)
+  if (from === to) throw new Error("the folder is already there")
+  if (!doc.hasIn(["ventures", to])) throw new Error(`no venture "${to}" in ventures.yml`)
+  const { literal } = claim(doc, from, folder)
+  const target = doc.getIn(["ventures", to, "folders"]) as { items: unknown[]; toJSON(): string[] } | undefined
+  if (!target) doc.setIn(["ventures", to, "folders"], doc.createNode([folder]))
+  else if (!target.toJSON().includes(folder)) doc.addIn(["ventures", to, "folders"], folder)
+  release(doc, from, literal)
+  const out = doc.toString()
+  parseVentures(out)
+  return out
+}
+
+/** Split a folder out into a venture of its own, named from its slug. */
+export function splitFolder(text: string, folder: string, from: string, newId: string): string {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(newId)) throw new Error(`"${newId}" is not a venture slug`)
+  const doc = parseDocument(text)
+  if (doc.hasIn(["ventures", newId])) throw new Error(`venture "${newId}" already exists`)
+  const { literal } = claim(doc, from, folder)
+  doc.setIn(["ventures", newId], doc.createNode({ name: titleCase(newId), folders: [folder] }))
+  release(doc, from, literal)
   const out = doc.toString()
   parseVentures(out)
   return out
