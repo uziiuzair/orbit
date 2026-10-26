@@ -97,6 +97,26 @@ describe("rootsFor", () => {
   })
 })
 
+describe("rootsFor with removed worktrees", () => {
+  it("includes session dirs of removed worktrees and never a sibling folder's", () => {
+    const home = mkdtempSync(join(tmpdir(), "orbit-agent-home-"))
+    try {
+      const proj = join(home, ".claude", "projects")
+      const enc = encodeClaudeProjectDir(app)
+      const removed = join(proj, `${enc}--claude-worktrees-merged-lane-1a2b3c`)
+      const live = join(proj, encodeClaudeProjectDir(wt))
+      for (const d of [join(proj, enc), live, removed, join(proj, `${enc}-desktop`), join(proj, `${enc}-desktop--claude-worktrees-x`)]) {
+        mkdirSync(d, { recursive: true })
+      }
+      // A stray file with the prefix is not a session dir.
+      writeFileSync(join(proj, `${enc}--claude-worktrees-file`), "")
+      expect(rootsFor(venture([app]), proj)).toEqual([app, wt, join(proj, enc), live, removed])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+})
+
 async function connect(runId: string, roots: string[]) {
   const server = createToolsServer({ db, runId, roots })
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
