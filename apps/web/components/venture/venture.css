@@ -36,7 +36,10 @@
 /* The one sentence. Display face at opsz 130, the hot phrase lit. */
 .v-lede {
   margin: 0 0 30px;
-  max-width: 24ch;
+  /* Wide enough that a long venture name and the waiting count usually sit on
+     one line; when it does wrap, it wraps naturally rather than balancing
+     into two equal, boxy lines. */
+  max-width: 44ch;
   font-family: var(--font-display);
   font-variation-settings: "opsz" 130, "SOFT" 46, "WONK" 1;
   font-size: clamp(1.9rem, 3.2vw, 2.5rem);
@@ -44,7 +47,7 @@
   letter-spacing: -0.028em;
   font-weight: 560;
   color: var(--tx);
-  text-wrap: balance;
+  text-wrap: pretty;
 }
 
 .v-lede em { font-style: normal; color: var(--a); }
