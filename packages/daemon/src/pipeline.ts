@@ -57,7 +57,9 @@ function execute(
 ): StageResult {
   switch (stage) {
     case "collect": {
-      const git = collectGit(ctx)
+      // Untracked ventures keep their rules, so attribution still knows them,
+      // but nothing new is collected for them.
+      const git = collectGit({ ...ctx, ventures: ctx.ventures.filter((v) => v.track) })
       return { stage, status: git.status, summary: { git } }
     }
     case "attribute": {

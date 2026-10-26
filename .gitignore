@@ -9,3 +9,4 @@ secrets.env
 .claude/worktrees/
 .remember/
 coverage/
+.superpowers/

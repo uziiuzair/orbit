@@ -146,7 +146,9 @@ export function collectGit(ctx: RunContext): CollectResult {
         })
       }
     }
-    if (raw.length === 0) continue
+    // Nothing new: no raw file to keep and nothing to parse. The live collect
+    // runs every minute, and an empty file per venture per minute is noise.
+    if (raw.every((r) => r.stdout === "")) continue
     // Raw first, then parse into the ledger: a bad run stays inspectable.
     writeFileSync(join(dir, `git-${v.id}.json`), JSON.stringify(raw, null, 2))
     const r = ingestEvents(ctx.db, parsed)

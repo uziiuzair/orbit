@@ -77,3 +77,15 @@ describe("db", () => {
     expect(o.edges).toEqual([{ a: "arlo", b: "presence", shared_days: 3 }])
   })
 })
+
+describe("ventureTimeline", () => {
+  it("returns only live attributions for the venture, newest first", async () => {
+    const { ventureTimeline } = await import("./orbit.ts")
+    const db = open(":memory:")
+    ingestEvents(db, [commit("a", "2026-10-01T00:00:00Z"), commit("b", "2026-10-02T00:00:00Z"), commit("c", "2026-10-03T00:00:00Z")])
+    const [a, b, c] = unattributedEvents(db)
+    for (const e of [a!, b!]) attribute(db, { event_id: e.event_id, venture_id: "arlo", confidence: 1, method: "rule:path", rule_id: null })
+    attribute(db, { event_id: c!.event_id, venture_id: "presence", confidence: 1, method: "rule:path", rule_id: null })
+    expect(ventureTimeline(db, "arlo").map((e) => e.source_ref)).toEqual(["b", "a"])
+  })
+})

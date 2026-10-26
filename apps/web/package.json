@@ -10,12 +10,14 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@orbit/attribute": "workspace:*",
+    "@orbit/collectors": "workspace:*",
+    "@orbit/daemon": "workspace:*",
     "@orbit/db": "workspace:*",
     "better-sqlite3": "^13.0.3",
     "d3-drag": "^3.0.0",
     "d3-force": "^3.0.0",
     "d3-selection": "^3.0.0",
-    "d3-zoom": "^3.0.0",
     "next": "^15.5.28",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
@@ -24,7 +26,6 @@
     "@types/d3-drag": "^3.0.7",
     "@types/d3-force": "^3.0.10",
     "@types/d3-selection": "^3.0.11",
-    "@types/d3-zoom": "^3.0.8",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0"
   }

@@ -129,3 +129,22 @@ export function orbitData(db: DB, opts: OrbitOptions = {}): OrbitData {
 
   return { now: now.toISOString(), ventures, edges, ledger: { events, unknown, last_collect } }
 }
+
+export interface TimelineEvent extends OrbitActivity {
+  source: string
+  source_ref: string
+  body: string | null
+  method: string
+}
+
+/** One venture's ledger, newest first: the timeline on /v/[id]. */
+export function ventureTimeline(db: DB, id: string, limit = 200): TimelineEvent[] {
+  return db
+    .prepare(
+      `SELECT e.event_id, e.type, e.ts, e.title, e.subject, e.source, e.source_ref, e.body, ev.method
+       FROM event_ventures ev JOIN events e USING (event_id)
+       WHERE ev.venture_id = ? AND ev.superseded_by IS NULL
+       ORDER BY e.ts DESC LIMIT ?`
+    )
+    .all(id, limit) as TimelineEvent[]
+}

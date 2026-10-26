@@ -21,7 +21,6 @@ import {
 } from "d3-force"
 import { drag as d3Drag } from "d3-drag"
 import { select as d3Select } from "d3-selection"
-import { zoom as d3Zoom, zoomIdentity, type ZoomBehavior } from "d3-zoom"
 import type { OrbitEdge } from "@orbit/db"
 import { BANDS, RINGS, type PlacedVenture } from "../lib/orbit-layout"
 
@@ -84,10 +83,8 @@ export default function Orbit({ ventures, edges, selectedId, onSelect }: OrbitPr
   const svgRef = useRef<SVGSVGElement>(null)
   const layerRef = useRef<SVGGElement>(null)
   const simRef = useRef<Simulation<GraphNode, GraphLink> | null>(null)
-  const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null)
 
   const [, setTick] = useState(0)
-  const [transform, setTransform] = useState({ x: 0, y: 0, k: 1 })
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   // Positions come from the measured container and floating-point trig, and
   // neither is the same on the server. Paint the rings and you there; place
@@ -167,28 +164,6 @@ export default function Orbit({ ventures, edges, selectedId, onSelect }: OrbitPr
     }
   }, [nodes, links, cx, cy, usable, reduced])
 
-  // Zoom and pan, with gestures that start on a node reserved for drag.
-  useEffect(() => {
-    const svg = svgRef.current
-    if (!svg) return
-    const z = d3Zoom<SVGSVGElement, unknown>()
-      .scaleExtent([0.5, 3])
-      .filter((event) => {
-        const target = event.target as Element | null
-        if (target?.closest?.(".orbit-node")) return false
-        return !event.ctrlKey && event.button !== 2
-      })
-      .on("zoom", (event) => {
-        const { x, y, k } = event.transform
-        setTransform({ x, y, k })
-      })
-    d3Select(svg).call(z).on("dblclick.zoom", null)
-    zoomRef.current = z
-    return () => {
-      d3Select(svg).on(".zoom", null)
-    }
-  }, [])
-
   // Drag pulls a node out of the field; releasing lets the radial force take
   // it back to the radius it actually belongs at.
   useEffect(() => {
@@ -224,12 +199,6 @@ export default function Orbit({ ventures, edges, selectedId, onSelect }: OrbitPr
     d3Select(layer).selectAll<SVGGElement, unknown>("g.orbit-node").call(dragBehavior)
   }, [nodeIndex])
 
-  const recenter = useCallback(() => {
-    const svg = svgRef.current
-    if (!svg || !zoomRef.current) return
-    d3Select(svg).call(zoomRef.current.transform, zoomIdentity)
-  }, [])
-
   const onKey = useCallback(
     (e: KeyboardEvent<SVGGElement>, id: string) => {
       if (e.key === "Enter" || e.key === " ") {
@@ -255,10 +224,6 @@ export default function Orbit({ ventures, edges, selectedId, onSelect }: OrbitPr
 
   return (
     <div className="orbit" ref={containerRef}>
-      <button className="orbit-reset" type="button" onClick={recenter}>
-        Recentre
-      </button>
-
       <svg
         ref={svgRef}
         width={size.width}
@@ -267,7 +232,7 @@ export default function Orbit({ ventures, edges, selectedId, onSelect }: OrbitPr
         role="application"
         aria-label="Venture orbit"
       >
-        <g ref={layerRef} transform={`translate(${transform.x},${transform.y}) scale(${transform.k})`}>
+        <g ref={layerRef}>
           {RINGS.map((s) => (
             <circle key={s} className="ring" data-ring={s} cx={cx} cy={cy} r={BANDS[s][1] * usable} />
           ))}
@@ -338,9 +303,9 @@ export default function Orbit({ ventures, edges, selectedId, onSelect }: OrbitPr
         <div
           className="orbit-tip"
           style={{
-            left: (hovered.x ?? cx) * transform.k + transform.x,
-            top: (hovered.y ?? cy) * transform.k + transform.y,
-            transform: `translate(-50%, calc(-100% - ${(hovered.r + 10) * transform.k}px))`,
+            left: hovered.x ?? cx,
+            top: hovered.y ?? cy,
+            transform: `translate(-50%, calc(-100% - ${hovered.r + 10}px))`,
           }}
         >
           <span className="tip-name">{hovered.v.name}</span>
@@ -351,12 +316,6 @@ export default function Orbit({ ventures, edges, selectedId, onSelect }: OrbitPr
         </div>
       )}
 
-      <ul className="orbit-legend">
-        <li>Inner ring: this week</li>
-        <li>Outer ring: drifting</li>
-        <li>Halo: gone quiet</li>
-        <li>Line: same days</li>
-      </ul>
     </div>
   )
 }

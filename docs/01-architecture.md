@@ -54,6 +54,7 @@ Nothing runs between pipeline executions except the HTTP server and hook ingesti
 | Route | Content |
 |---|---|
 | `/` | The orbit: you at the centre, each venture placed by how recently you touched it (inner ring this week, outer ring drifting), sized by 90-day activity, a halo when momentum has gone quiet, a line between ventures worked on the same days; dossier per venture beside it. See D13 |
+| `/ventures` | Choose which ventures the orbit tracks; add git repos no venture claims (D14) |
 | `/v/[id]` | One venture: numbers, today's brief, timeline, review queue filtered to it |
 | `/brief/[date]` | Cross-venture brief for a day, with coverage line per venture |
 | `/timeline` | Global ledger, filterable by venture/type/source, FTS search |

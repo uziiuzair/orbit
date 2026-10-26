@@ -8,6 +8,8 @@ import { expandHome, orbitHome } from "@orbit/db"
 const Venture = z.object({
   name: z.string().optional(),
   status: z.enum(["active", "paused", "sunset"]).default("active"),
+  /** Whether the orbit tracks it: collected, drawn, and counted. Off keeps the venture's rules and history. */
+  track: z.boolean().default(true),
   url: z.string().optional(),
   folders: z.array(z.string()).default([]),
   repos: z.array(z.string()).default([]),

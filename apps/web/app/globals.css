@@ -50,12 +50,22 @@ h1, h2, h3 {
 
 /* --- shell --------------------------------------------------------------- */
 
+/* The sky's orb and ambient layers are far wider than the window. Under
+   dayline.css's `overflow: hidden` the sky is still a scroll container, and
+   focusing a control scrolls it, sliding the whole app off screen. `clip`
+   paints the same and cannot be scrolled. */
+.dayline { overflow: clip; }
+
 .app {
   position: relative;
   z-index: 1;
   height: 100%;
   display: grid;
   grid-template-columns: 184px minmax(0, 1fr);
+  /* One row the height of the window. An auto row grows to fit a long page,
+     .main then never scrolls, and the sky (overflow: hidden) scrolls instead,
+     dragging the rail off screen. */
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .rail {
@@ -75,6 +85,7 @@ h1, h2, h3 {
   font-weight: 580;
   letter-spacing: -0.03em;
   color: var(--tx);
+  text-decoration: none;
 }
 
 .lenses {
@@ -114,25 +125,29 @@ h1, h2, h3 {
   transform: translateY(-3px);
 }
 
-.railfoot {
-  margin-top: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: color-mix(in srgb, var(--tx) 58%, transparent);
-}
-
-.railfoot strong { font-weight: 650; color: var(--tx-2); }
-
 .main {
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   padding: var(--content-top) 40px 26px 12px;
-  overflow: hidden;
+  /* A page scrolls; the orbit page fills instead (.page-fill). */
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.page-fill {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Prose pages keep a measure; the orbit is a map and does not. */
+.page {
+  width: 100%;
+  max-width: 980px;
+  padding-bottom: 40px;
 }
 
 /* One sentence first: what is true right now, in the display face. */
@@ -203,8 +218,7 @@ h1, h2, h3 {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 32px;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .orbit-body > .view-col { min-height: 0; }
@@ -218,12 +232,9 @@ h1, h2, h3 {
 
 .orbit-svg {
   display: block;
-  cursor: grab;
   /* The layout settles; it is not a thing to select. */
   touch-action: none;
 }
-
-.orbit-svg:active { cursor: grabbing; }
 
 /* Rings, drawn from the ink at a fixed opacity rather than a line token, so
    they hold on every ground instead of vanishing at noon. */
@@ -335,31 +346,6 @@ h1, h2, h3 {
 
 /* --- chrome ------------------------------------------------------------- */
 
-.orbit-reset {
-  position: absolute;
-  top: 0;
-  right: 0;
-  z-index: 4;
-  appearance: none;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--tx-2);
-  background: transparent;
-  border: 1px solid color-mix(in srgb, var(--tx) 20%, transparent);
-  border-radius: 99px;
-  padding: 4px 12px;
-  cursor: pointer;
-  transition: color 0.2s, border-color 0.2s;
-}
-
-.orbit-reset:hover {
-  color: var(--tx);
-  border-color: color-mix(in srgb, var(--a) 55%, transparent);
-}
-
 /* Opaque for the same reason the picker panel is: it floats over arbitrary
    content and must not let the map show through its own words. */
 .orbit-tip {
@@ -390,24 +376,6 @@ h1, h2, h3 {
   color: var(--tx-2);
 }
 
-.orbit-legend {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  pointer-events: none;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--tx-2);
-}
-
 /* Venture names sit under their discs: there are tens of ventures, not
    hundreds of people, so the map can afford to say what each one is. */
 .node-name {
@@ -430,92 +398,194 @@ h1, h2, h3 {
 .orbit-node:focus-visible .node-name { fill: var(--a); fill-opacity: 1; }
 .orbit-node[data-linked] .node-name { fill: var(--a); fill-opacity: 0.85; }
 
-/* --- dossier ------------------------------------------------------------ */
+/* --- shared controls (from Arlo tokens.css) ------------------------------- */
 
-/* A column, not a card: one hairline separates it from the map. */
-.orbit-side {
-  border-left: 1px solid color-mix(in srgb, var(--tx) 16%, transparent);
-  padding-left: 26px;
-  overflow-y: auto;
-  min-height: 0;
+.ghost {
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--tx-2);
+  border: 0;
+  border-bottom: 1px solid var(--ln-2);
+  padding: 2px 0;
+  border-radius: 0;
+  text-decoration: none;
+  transition: color 0.2s, border-color 0.2s;
 }
 
-.dossier.is-empty { color: var(--tx-2); font-size: 14px; max-width: 34ch; }
-.dossier.is-empty p:last-child { margin: 0; }
+.ghost:hover:not(:disabled) { color: var(--tx); border-color: var(--tx); }
+.ghost:disabled { opacity: 0.4; cursor: default; }
 
-.dossier-name {
-  margin: 0 0 4px;
-  font-family: var(--font-display);
-  /* Above 24px, so wonk is on. */
-  font-variation-settings: "opsz" 72, "SOFT" 44, "WONK" 1;
-  font-size: 1.85rem;
-  line-height: 1.05;
-  letter-spacing: -0.025em;
-  font-weight: 560;
-  color: var(--tx);
-}
+.empty-line { margin: 28px 0 0; max-width: 52ch; color: var(--tx-2); }
 
-.dossier-role { margin: 0 0 18px; font-size: 13.5px; color: var(--tx-2); }
+.form-error { margin: 0 0 18px; color: var(--a-time); font-size: 14px; }
 
 /* Time is time: silence wears the time accent, never the affordance. */
-.dossier-quiet { color: var(--a-time); }
+.is-quiet { color: var(--a-time); }
 
-.facts {
-  margin: 0 0 22px;
-  padding: 0;
+/* --- venture page --------------------------------------------------------- */
+
+.back { display: inline-block; margin-bottom: 22px; font-size: 13px; }
+
+h1.lede { margin-top: 0; }
+.venture-name { margin-bottom: 6px; }
+.venture-sub { margin: 0 0 26px; font-size: 15px; color: var(--tx-2); }
+
+/* Five readings on one ruled line: instrument values, not cards. */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin: 0 0 18px;
   border-top: 1px solid color-mix(in srgb, var(--tx) 16%, transparent);
-}
-
-.facts > div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 8px 0;
   border-bottom: 1px solid color-mix(in srgb, var(--tx) 16%, transparent);
 }
 
-.facts dt {
+.stats > div { padding: 12px 0; }
+
+.stats dt {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 11px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--tx-2);
 }
 
-.facts dd {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  color: var(--tx-2);
-  text-align: right;
-}
-
-.recent { margin: 0; padding: 0; list-style: none; }
-
-.recent li {
-  display: flex;
-  flex-direction: column;
-  padding: 8px 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--tx) 10%, transparent);
-}
-
-.recent-title {
-  font-size: 13.5px;
-  line-height: 1.4;
+.stats dd {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-variation-settings: "opsz" 48, "SOFT" 40, "WONK" 1;
+  font-size: 1.7rem;
+  font-weight: 560;
   color: var(--tx);
-  overflow-wrap: anywhere;
 }
 
-.recent-meta {
+.venture-folders { display: flex; flex-wrap: wrap; gap: 14px; margin: 0 0 34px; }
+
+.venture-folders code {
   font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 12px;
   color: var(--tx-3);
 }
 
-@media (max-width: 1000px) {
-  .orbit-body { grid-template-columns: minmax(0, 1fr); }
-  .orbit-side { display: none; }
+/* The timeline is a spine, not a list of boxes: one hairline, a mark per day. */
+.timeline { border-left: 1px solid color-mix(in srgb, var(--tx) 16%, transparent); margin-left: 4px; }
+
+.tl-day { position: relative; padding: 4px 0 14px 22px; }
+
+.tl-day::before {
+  content: "";
+  position: absolute;
+  left: -3.5px;
+  top: 12px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tx-3);
+}
+
+.tl-day:first-child::before { background: var(--a); }
+
+.tl-date {
+  margin: 0 0 6px;
+  font-family: var(--font-body);
+  font-variation-settings: normal;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--tx-2);
+}
+
+.tl-day ol { margin: 0; padding: 0; list-style: none; }
+
+.tl-item {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--tx) 8%, transparent);
+}
+
+.tl-time { font-family: var(--font-mono); font-size: 12px; color: var(--tx-3); padding-top: 2px; }
+.tl-body { display: flex; flex-direction: column; min-width: 0; }
+.tl-title { font-size: 14.5px; line-height: 1.4; color: var(--tx); overflow-wrap: anywhere; }
+
+.tl-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--tx-3);
+}
+
+/* --- ventures page -------------------------------------------------------- */
+
+.projects { margin: 0 0 40px; padding: 0; list-style: none; }
+
+.project {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.1fr) minmax(0, 2fr) 110px 44px;
+  align-items: center;
+  gap: 18px;
+  padding: 11px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--tx) 12%, transparent);
+}
+
+.project-name { font-weight: 600; color: var(--tx); }
+
+.project-folders {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--tx-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-age { font-size: 13px; color: var(--tx-2); text-align: right; }
+
+.project[data-off] .project-name { color: var(--tx-2); font-weight: 500; }
+
+.project .ghost { justify-self: end; font-size: 13px; }
+
+/* A switch lit from the accent, soft rather than neon. */
+.switch {
+  appearance: none;
+  justify-self: end;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--tx) 26%, transparent);
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.switch span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--tx-3);
+  transition: transform 0.2s cubic-bezier(.4, 0, .2, 1), background 0.2s;
+}
+
+.switch[aria-checked="true"] {
+  background: color-mix(in srgb, var(--a) 22%, transparent);
+  border-color: color-mix(in srgb, var(--a) 60%, transparent);
+}
+
+.switch[aria-checked="true"] span { transform: translateX(16px); background: var(--a); }
+.switch:disabled { opacity: 0.5; cursor: progress; }
+
+@media (max-width: 760px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .project { grid-template-columns: minmax(0, 1fr) auto 44px; }
+  .project-folders { display: none; }
 }

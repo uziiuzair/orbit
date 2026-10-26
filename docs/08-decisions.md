@@ -41,6 +41,9 @@ The vault is written, never read. Deleting it loses nothing. Bases over properti
 ## D13 The dashboard is an orbit, in Arlo's Dayline
 Founder direction (2026-10-27). `/` ports Arlo desktop's people orbit (d3-force, radial bands) with ventures in place of people: ring = days since the last attributed event, drift = position inside that window, size = log of 90-day events, halo = 5+ events in 90 days then 14+ days of silence, line = 3+ shared active days in 30. Every encoding is a SQL count over the ledger (`packages/db/src/orbit.ts`), never a model judgement. The visual system is Dayline, ported from `~/ooozzy/arlo-desktop/app/src/dayline/`; keep the copy in `apps/web/components/dayline/` in step with it. The numbers grid moves to `/v/[id]` when snapshots exist.
 
+## D14 The server keeps the code lane live
+Founder direction (2026-10-27): the dashboard is a live server on the founder's Mac, not a nightly snapshot. While the Next server runs it collects and attributes the git lane on boot and every 60 seconds (`apps/web/lib/live.ts`), and open pages re-read every 30 seconds and on focus. This narrows D4 rather than reversing it: no model calls and no thinking between runs, only an incremental `git log` per repo. Lanes with API cost or rate limits stay on the nightly schedule. Choosing what is tracked is done in the UI at `/ventures`, which edits `ventures.yml` with comments preserved (`track: false` keeps a venture's rules and history but stops collecting and drawing it).
+
 ## Open questions (verify at build time)
 - Claude Code `-p` structured output flag and envelope field names on the installed version.
 - Codex `exec --output-schema` and JSONL event names on the installed version.

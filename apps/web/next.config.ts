@@ -8,9 +8,10 @@ const config: NextConfig = {
   // Ships inside the npm package (docs/06).
   output: "standalone",
   outputFileTracingRoot: join(here, "..", ".."),
-  transpilePackages: ["@orbit/db"],
+  transpilePackages: ["@orbit/db", "@orbit/attribute", "@orbit/collectors", "@orbit/daemon"],
   serverExternalPackages: ["better-sqlite3"],
   poweredByHeader: false,
+  devIndicators: false,
 }
 
 export default config
