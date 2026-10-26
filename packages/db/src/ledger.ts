@@ -98,18 +98,24 @@ export interface Attribution {
  * than deleted: corrections are history (D9).
  */
 export function attribute(db: DB, a: Attribution, now: Date = new Date()): void {
-  const decided_at = rfc3339(now)
   db.transaction(() => {
-    db.prepare(
-      `UPDATE event_ventures SET superseded_by = ?
-       WHERE event_id = ? AND superseded_by IS NULL AND decided_at <> ?`
-    ).run(decided_at, a.event_id, decided_at)
+    // decided_at has one-second resolution and is half of the primary key. A
+    // decision in the same second as the live one would otherwise skip the
+    // supersede and overwrite it, so it is nudged to the next second: a
+    // decision row is never updated, only superseded.
+    const live = db
+      .prepare(`SELECT decided_at FROM event_ventures WHERE event_id = ? AND superseded_by IS NULL`)
+      .pluck()
+      .get(a.event_id) as string | undefined
+    let decided_at = rfc3339(now)
+    if (live && live >= decided_at) decided_at = rfc3339(new Date(Date.parse(live) + 1000))
+    db.prepare(`UPDATE event_ventures SET superseded_by = ? WHERE event_id = ? AND superseded_by IS NULL`).run(
+      decided_at,
+      a.event_id
+    )
     db.prepare(
       `INSERT INTO event_ventures (event_id, venture_id, confidence, method, rule_id, decided_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(event_id, decided_at) DO UPDATE SET
-         venture_id = excluded.venture_id, confidence = excluded.confidence,
-         method = excluded.method, rule_id = excluded.rule_id`
+       VALUES (?, ?, ?, ?, ?, ?)`
     ).run(a.event_id, a.venture_id, a.confidence, a.method, a.rule_id, decided_at)
   })()
 }

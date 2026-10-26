@@ -55,8 +55,6 @@ describe("attribute stage", () => {
     const after = parseVentures(
       `ventures:\n  arlo:\n    folders: ["/r/arlo*"]\n  other:\n    folders: ["/r/other"]\n  vault:\n    folders: ["/r/arlo-vault"]\n`
     )
-    // Stand in for time passing so the new row is a new decision, not an overwrite.
-    db.prepare("UPDATE event_ventures SET decided_at = '2026-10-01T00:00:00Z'").run()
     expect(reattributeVenture(db, after)).toBe(1)
     expect(live()).toEqual([{ r: "1", v: "vault" }, { r: "2", v: "arlo" }, { r: "3", v: "other" }])
     expect(db.prepare("SELECT count(*) FROM event_ventures").pluck().get()).toBe(4)

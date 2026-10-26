@@ -113,4 +113,18 @@ describe("activityRibbons", () => {
     expect(ribbons.get("dusty")).toEqual(new Array(26).fill(0))
     expect(activityRibbons(db, now, 4, 7).get("arlo")).toEqual([0, 1, 0, 1])
   })
+
+  it("keeps both decisions when two land in the same second", () => {
+    const db = open(":memory:")
+    ingestEvents(db, [{ source: "s", source_ref: "1", type: "git.commit", ts: "2026-10-01T00:00:00Z", subject: "/r/a", payload: {} }])
+    const [e] = unattributedEvents(db)
+    const at = new Date("2026-10-01T01:00:00Z")
+    attribute(db, { event_id: e!.event_id, venture_id: "unknown", confidence: 0, method: "rule:none", rule_id: null }, at)
+    attribute(db, { event_id: e!.event_id, venture_id: "arlo", confidence: 1, method: "rule:path", rule_id: null }, at)
+    const rows = db.prepare("SELECT venture_id v, decided_at d, superseded_by s FROM event_ventures ORDER BY decided_at").all()
+    expect(rows).toEqual([
+      { v: "unknown", d: "2026-10-01T01:00:00Z", s: "2026-10-01T01:00:01Z" },
+      { v: "arlo", d: "2026-10-01T01:00:01Z", s: null },
+    ])
+  })
 })
