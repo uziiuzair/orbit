@@ -146,6 +146,8 @@ importers:
         specifier: ^9.6.0
         version: 9.6.0
 
+  packages/proxy: {}
+
 packages:
 
   '@emnapi/runtime@1.11.3':
