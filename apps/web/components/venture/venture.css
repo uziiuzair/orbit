@@ -7,6 +7,10 @@
  * mix of one, so the page holds through all six phases of the day.
  */
 
+/* The page runs the full width of the main column: the waiting list and the
+   lane map are rows and a map, not prose, and a capped column left half the
+   window empty. Only running text keeps a reading measure. */
+.page.v-page { max-width: none; }
 .v-page { --v-measure: 760px; }
 
 /* --- header ---------------------------------------------------------------- */
@@ -112,7 +116,6 @@
 /* --- waiting on you -------------------------------------------------------- */
 
 .v-wait {
-  max-width: var(--v-measure);
   margin: 12px 0 0;
   padding: 0;
   list-style: none;
@@ -162,7 +165,6 @@
   display: flex;
   align-items: baseline;
   gap: 12px;
-  max-width: var(--v-measure);
   margin: 12px 0 0;
   padding: 13px 0;
   border-bottom: 1px solid var(--ln);
