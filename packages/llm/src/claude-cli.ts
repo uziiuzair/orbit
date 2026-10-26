@@ -1,0 +1,282 @@
+import { spawn } from "node:child_process"
+
+// Runs one headless Claude Code session (`claude -p`) and turns its stream-json output
+// into an AgentRunResult. The -p envelope and the stream events are an unstable surface:
+// this is the only file in Orbit allowed to parse them. Everything else gets the typed
+// result below.
+//
+// Verified against Claude Code 2.1.302 on 2026-10-27, from a scratch folder under
+// os.tmpdir(), with `--tools ""` and an MCP config holding only a stub stdio server
+// named "orbit" with one tool, "exec":
+//
+// Flags
+// - `-p --output-format stream-json --verbose`: one JSON object per stdout line.
+//   stream-json without --verbose is refused by the CLI.
+// - `--tools ""` removes every built-in tool. With --json-schema the only non-MCP tool
+//   left is "StructuredOutput", which the CLI adds itself.
+// - `--json-schema <json>`: the model answers by calling StructuredOutput; the CLI
+//   validates the input and puts it on the result event as `structured_output`.
+// - `--max-budget-usd`: ends the run with an error result once spent (see below).
+// - `--permission-mode dontAsk`: anything not in --allowedTools is denied instead of
+//   prompted. Without it the session inherited the user's default mode ("auto").
+// - `--settings '{"disableAllHooks":true}'`: the user's SessionStart hooks otherwise
+//   run inside the session and inject their own instructions (output styles and the
+//   like); this turns them off and leaves the claude.ai connectors in place.
+// - There is no --max-turns flag; the run is bounded by timeoutMs and the budget.
+//
+// Gmail connector visibility (the session's tool list is the init event's `tools`)
+// - With --strict-mcp-config the claude.ai connectors are NOT loaded: tools were only
+//   ["StructuredOutput", "mcp__orbit__exec"]. --restricted and `--setting-sources ""`
+//   drop them too. So Orbit cannot use --strict-mcp-config and still read Gmail.
+// - Without it, every MCP server the user has loads (297 tools here: plugins, user
+//   servers, and the claude.ai connectors Gmail, Google Calendar, Google Drive, Notion,
+//   Figma, Claude Docs). --allowedTools only pre-approves; it does not hide anything.
+// - --disallowedTools DOES hide: an exact tool name removes that tool, and a bare
+//   server prefix ("mcp__claude_ai_Notion") or a wildcard ("mcp__claude_ai_Notion__*")
+//   removes the whole server from the init tool list. The caller must therefore deny
+//   every other server and every Gmail write tool by name.
+// - Exact Gmail tool names (prefix mcp__claude_ai_Gmail__):
+//   read:  search_threads, get_thread, get_message, list_labels, list_drafts, get_draft
+//   write: send_message, reply, forward, create_draft, update_draft, delete_draft,
+//          label_message, label_thread, unlabel_message, unlabel_thread,
+//          update_message_labels, apply_sensitive_message_label,
+//          apply_sensitive_thread_label, create_label, update_label, delete_label,
+//          trash_message, trash_thread, untrash_message, untrash_thread,
+//          mark_message_spam, mark_thread_spam, unmark_message_spam, unmark_thread_spam
+//
+// Event shapes (fields this file reads; everything else is ignored)
+// - {type:"system", subtype:"hook_started"|"hook_response", ...}: hook noise, skipped.
+// - {type:"system", subtype:"init", model, tools[], mcp_servers[{name,status,source}]}
+// - {type:"assistant", message:{model, content:[block]}}: one event per content block;
+//   several events can share one message.id. Blocks: {type:"text", text},
+//   {type:"thinking"}, {type:"tool_use", id, name, input}.
+// - {type:"user", message:{content:[{type:"tool_result", tool_use_id, content}]}}:
+//   content is a string or an array of {type:"text", text} blocks.
+// - {type:"rate_limit_event"}: skipped.
+// - {type:"result", subtype, is_error, num_turns, total_cost_usd, result,
+//   structured_output?, errors?}: the last line. A budget stop is subtype
+//   "error_max_budget_usd" with errors:["Reached maximum budget ($0.001)"]. An API
+//   error (unknown model) is subtype "success" with is_error:true and the message in
+//   `result`, so failure is read from is_error, never from subtype. Exit code is 1 on
+//   either.
+
+export interface AgentRunRequest {
+  system: string
+  prompt: string
+  schema: object
+  cwd: string
+  mcpConfigPath: string
+  allowedTools: string[]
+  disallowedTools: string[]
+  timeoutMs: number
+  maxBudgetUsd?: number
+}
+
+export interface ToolEvent {
+  name: string
+  input: unknown
+  output: string
+}
+
+export interface AgentRunResult {
+  ok: boolean
+  json: unknown | null
+  raw: string
+  tools: ToolEvent[]
+  turns: number
+  cost_usd: number | null
+  model: string | null
+  error: string | null
+}
+
+const NOT_FOUND = "claude CLI not found on PATH"
+const NO_RESULT = "the CLI ended without a result event"
+const NO_JSON = "the final answer held no JSON"
+// The CLI's own tool for --json-schema answers; its input is structured_output, not a
+// tool the agent used.
+const STRUCTURED_OUTPUT = "StructuredOutput"
+
+type Json = Record<string, unknown>
+
+const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v)
+
+export function parseStream(lines: string[]): AgentRunResult {
+  let model: string | null = null
+  let lastText: string | null = null
+  let result: Json | null = null
+  const tools: ToolEvent[] = []
+  const byId = new Map<string, ToolEvent>()
+
+  for (const line of lines) {
+    let e: unknown
+    try {
+      e = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (!isObject(e)) continue
+
+    if (e.type === "system" && e.subtype === "init" && typeof e.model === "string") {
+      model = e.model
+    } else if (e.type === "assistant" && isObject(e.message)) {
+      const m = e.message
+      // "<synthetic>" marks a message the CLI wrote itself (API errors), not a model.
+      if (model === null && typeof m.model === "string" && m.model !== "<synthetic>") model = m.model
+      for (const b of Array.isArray(m.content) ? m.content : []) {
+        if (!isObject(b)) continue
+        if (b.type === "text" && typeof b.text === "string") lastText = b.text
+        if (b.type === "tool_use" && typeof b.name === "string" && b.name !== STRUCTURED_OUTPUT) {
+          const t: ToolEvent = { name: b.name, input: b.input ?? null, output: "" }
+          tools.push(t)
+          if (typeof b.id === "string") byId.set(b.id, t)
+        }
+      }
+    } else if (e.type === "user" && isObject(e.message) && Array.isArray(e.message.content)) {
+      for (const b of e.message.content) {
+        if (!isObject(b) || b.type !== "tool_result" || typeof b.tool_use_id !== "string") continue
+        const t = byId.get(b.tool_use_id)
+        if (t) t.output = resultText(b.content)
+      }
+    } else if (e.type === "result") {
+      result = e
+    }
+  }
+
+  const raw = lines.join("\n")
+  const base = { raw, tools, model }
+  if (result === null) return { ...base, ok: false, json: null, turns: 0, cost_usd: null, error: NO_RESULT }
+
+  const turns = typeof result.num_turns === "number" ? result.num_turns : 0
+  const cost_usd = typeof result.total_cost_usd === "number" ? result.total_cost_usd : null
+  if (result.is_error === true) {
+    return { ...base, ok: false, json: null, turns, cost_usd, error: errorText(result) }
+  }
+  const json = result.structured_output ?? (lastText === null ? null : jsonText(lastText))
+  if (json === null || json === undefined) return { ...base, ok: false, json: null, turns, cost_usd, error: NO_JSON }
+  return { ...base, ok: true, json, turns, cost_usd, error: null }
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) return ""
+  return content
+    .map((b) => (isObject(b) ? (b.type === "text" && typeof b.text === "string" ? b.text : `[${String(b.type)}]`) : ""))
+    .join("\n")
+}
+
+function errorText(result: Json): string {
+  const errors = Array.isArray(result.errors) ? result.errors.filter((x): x is string => typeof x === "string") : []
+  if (errors.length > 0) return errors.join("; ")
+  if (typeof result.result === "string" && result.result.trim() !== "") return result.result.trim()
+  return `the CLI reported an error (${String(result.subtype ?? "unknown")})`
+}
+
+// The fallback when a run has no structured_output: the model's last text, which may be
+// wrapped in a markdown code fence.
+function jsonText(text: string): unknown | null {
+  const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n?```\s*$/.exec(text.trim())
+  try {
+    return JSON.parse(fenced ? fenced[1]! : text)
+  } catch {
+    return null
+  }
+}
+
+export function buildArgs(req: AgentRunRequest): string[] {
+  const args = [
+    "-p",
+    "--output-format", "stream-json",
+    "--verbose",
+    "--tools", "",
+    "--mcp-config", req.mcpConfigPath,
+    "--json-schema", JSON.stringify(req.schema),
+    "--system-prompt", req.system,
+    "--permission-mode", "dontAsk",
+    "--settings", JSON.stringify({ disableAllHooks: true }),
+  ]
+  if (req.allowedTools.length > 0) args.push("--allowedTools", req.allowedTools.join(","))
+  if (req.disallowedTools.length > 0) args.push("--disallowedTools", req.disallowedTools.join(","))
+  if (req.maxBudgetUsd !== undefined) args.push("--max-budget-usd", String(req.maxBudgetUsd))
+  return args
+}
+
+export async function runClaudeAgent(req: AgentRunRequest, spawnImpl: typeof spawn = spawn): Promise<AgentRunResult> {
+  return new Promise((resolve) => {
+    // detached makes the CLI the head of its own process group, so a timeout also
+    // takes down the MCP servers it started.
+    const child = spawnImpl("claude", buildArgs(req), { cwd: req.cwd, stdio: ["pipe", "pipe", "pipe"], detached: true, shell: false })
+    let stdout = ""
+    let stderr = ""
+    let timedOut = false
+    let spawnError: NodeJS.ErrnoException | undefined
+    let settled = false
+
+    child.stdout?.on("data", (d: Buffer) => (stdout += d.toString()))
+    child.stderr?.on("data", (d: Buffer) => (stderr += d.toString()))
+    // The prompt goes on stdin: it can be long, and argv is visible to every process.
+    child.stdin?.on("error", () => {
+      // EPIPE when the CLI exits before reading; the exit path reports why.
+    })
+    child.stdin?.end(req.prompt)
+
+    const kill = () => {
+      try {
+        if (child.pid === undefined) throw new Error("no pid")
+        process.kill(-child.pid, "SIGKILL")
+      } catch {
+        child.kill("SIGKILL")
+      }
+    }
+    const timer = setTimeout(() => {
+      timedOut = true
+      kill()
+    }, req.timeoutMs)
+
+    const finish = (code: number | null) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      const parsed = parseStream(stdout.split("\n").filter((l) => l.trim() !== ""))
+      const fail = (error: string) => resolve({ ...parsed, ok: false, error })
+      if (spawnError) return fail(spawnError.code === "ENOENT" ? NOT_FOUND : spawnError.message)
+      if (timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)} s`)
+      if (parsed.error === NO_RESULT && code !== 0) {
+        const tail = stderr.trim().split("\n").slice(-5).join("\n")
+        return fail(`claude exited with code ${code}${tail ? `: ${tail}` : ""}`)
+      }
+      resolve(parsed)
+    }
+
+    child.on("error", (e: NodeJS.ErrnoException) => {
+      spawnError = e
+      if (child.pid === undefined) finish(null)
+    })
+    child.on("close", (code: number | null) => finish(code))
+  })
+}
+
+export async function claudeDoctor(spawnImpl: typeof spawn = spawn): Promise<{ ok: boolean; detail: string }> {
+  return new Promise((resolve) => {
+    const child = spawnImpl("claude", ["--version"], { stdio: ["ignore", "pipe", "pipe"], shell: false })
+    let out = ""
+    let err = ""
+    let settled = false
+    const done = (r: { ok: boolean; detail: string }) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(r)
+    }
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL")
+      done({ ok: false, detail: "claude --version did not answer within 10 s" })
+    }, 10_000)
+    child.stdout?.on("data", (d: Buffer) => (out += d.toString()))
+    child.stderr?.on("data", (d: Buffer) => (err += d.toString()))
+    child.on("error", (e: NodeJS.ErrnoException) => done({ ok: false, detail: e.code === "ENOENT" ? NOT_FOUND : e.message }))
+    child.on("close", (code: number | null) => {
+      if (code === 0 && out.trim() !== "") done({ ok: true, detail: out.trim() })
+      else done({ ok: false, detail: err.trim() || `claude --version exited with code ${code}` })
+    })
+  })
+}

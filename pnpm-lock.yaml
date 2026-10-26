@@ -173,6 +173,8 @@ importers:
         specifier: ^9.6.0
         version: 9.6.0
 
+  packages/llm: {}
+
   packages/proxy:
     dependencies:
       '@orbit/db':
