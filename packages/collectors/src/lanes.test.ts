@@ -153,8 +153,25 @@ describe("repo facts", () => {
     expect(graph.facts[0]!.removable_worktrees).toEqual([wt])
   })
 
-  it("does not call a fresh worktree with no commits removable", () => {
+  it("lists a worktree fast-forwarded into trunk as removable", () => {
+    const wt = worktree("x", "lane-x")
+    commit(wt, "done")
+    run(repo, ["merge", "--ff-only", "-q", "lane-x"])
+    expect(computeLanes([repo], now).facts[0]!.removable_worktrees).toEqual([wt])
+  })
+
+  it("lists a worktree merged more than 30 days ago as removable", () => {
+    const wt = worktree("x", "lane-x")
+    commit(wt, "old", ago(41))
+    run(repo, ["merge", "--no-ff", "--no-edit", "lane-x"], ago(40))
+    const graph = computeLanes([repo], now)
+    expect(graph.lanes).toEqual([])
+    expect(graph.facts[0]!.removable_worktrees).toEqual([wt])
+  })
+
+  it("does not call a fresh worktree with no commits removable, even after trunk moves on", () => {
     worktree("x", "lane-x")
+    commit(repo, "trunk moves")
     expect(computeLanes([repo], now).facts[0]!.removable_worktrees).toEqual([])
   })
 })

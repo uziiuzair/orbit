@@ -146,6 +146,29 @@ function forkAndTipTimes(folder: string, trunkSide: string, laneTip: string): { 
   return base ? { started: times[0]!, tip: times[1]! } : { started: null, tip: times[0]! }
 }
 
+/**
+ * Worktrees whose branch is already inside trunk, by ancestry rather than by
+ * what the lane map drew: fast-forward merges, merges older than the lookback
+ * and branches past the cap are all removable too. A branch that is an
+ * ancestor of trunk because it never had a commit of its own (a fresh
+ * worktree) is not; the branch reflog tells the two apart, since a fresh
+ * branch only has its creation entry.
+ */
+function removableWorktrees(folder: string, trunk: string, worktrees: Worktree[]): string[] {
+  const removable: string[] = []
+  for (const w of worktrees.slice(1)) {
+    if (!w.branch) continue
+    const ref = `refs/heads/${w.branch}`
+    if (w.branch === trunk || tryGit(folder, ["merge-base", "--is-ancestor", ref, trunk]) === null) continue
+    const entries = tryGit(folder, ["reflog", "show", "--format=%gs", ref])
+    const hadOwnCommits = entries
+      ? entries.split("\n").some((e) => !e.startsWith("branch: Created"))
+      : tryGit(folder, ["rev-parse", ref]) !== tryGit(folder, ["rev-parse", trunk])
+    if (hadOwnCommits) removable.push(w.path)
+  }
+  return removable
+}
+
 function repoGraph(
   folder: string,
   now: Date,
@@ -242,7 +265,7 @@ function repoGraph(
       trunk,
       unpushed: upstreamCount === null ? null : Number(upstreamCount),
       dirty,
-      removable_worktrees: all.filter((l) => l.state === "merged" && l.worktree).map((l) => l.worktree!),
+      removable_worktrees: removableWorktrees(folder, trunk, worktrees),
     },
   }
 }
