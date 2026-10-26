@@ -86,15 +86,32 @@ export async function listProperties(token: string, fetchImpl: typeof fetch = fe
   return out
 }
 
-/** Weeks end at the newest day present; `daily` need not arrive sorted. */
+const DAY_MS = 86_400_000
+
+/**
+ * Weeks are calendar days ending at `end` (default: the newest day present).
+ * GA omits days with no activity, so missing days count as 0 rather than
+ * letting the window stretch back over older rows.
+ */
 export function compareTraffic(
   daily: Array<{ date: string; users: number }>,
-  pages: Array<{ path: string; last7: number; prev7: number }>
+  pages: Array<{ path: string; last7: number; prev7: number }>,
+  end?: string
 ): TrafficComparison {
-  const days = [...daily].sort((a, b) => a.date.localeCompare(b.date))
-  const sum = (xs: typeof days) => xs.reduce((n, d) => n + d.users, 0)
-  const last7 = sum(days.slice(-7))
-  const prev7 = sum(days.slice(-14, -7))
+  const byDate = new Map<string, number>()
+  for (const d of daily) byDate.set(d.date, (byDate.get(d.date) ?? 0) + d.users)
+  const newest = [...byDate.keys()].sort().pop()
+  const last = [end, newest].filter((x): x is string => !!x).sort().pop()
+  let last7 = 0
+  let prev7 = 0
+  if (last) {
+    const t = Date.parse(last)
+    for (let i = 0; i < 14; i++) {
+      const users = byDate.get(new Date(t - i * DAY_MS).toISOString().slice(0, 10)) ?? 0
+      if (i < 7) last7 += users
+      else prev7 += users
+    }
+  }
   return {
     last7,
     prev7,
@@ -213,7 +230,7 @@ export async function collectGa(ctx: RunContext, fetchImpl: typeof fetch = fetch
       source_kind: "provider_metric",
       provenance,
     }))
-    const cmp = compareTraffic(daily, pages)
+    const cmp = compareTraffic(daily, pages, ctx.date)
     rows.push({
       venture_id: v.id,
       metric: "top_pages_7d",

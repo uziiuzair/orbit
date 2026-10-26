@@ -53,6 +53,25 @@ describe("compareTraffic", () => {
     expect(compareTraffic(days([0, 0, 0, 0, 0, 0, 0, 5, 5, 5, 5, 5, 5, 5]), []).change_pct).toBeNull()
   })
 
+  it("counts calendar days, treating days GA omitted as zero", () => {
+    // Only 3 days with data in the 14 ending 2026-10-14; the old row-based window would reach back to Sep.
+    const c = compareTraffic(
+      [
+        { date: "2026-09-01", users: 500 },
+        { date: "2026-10-02", users: 10 },
+        { date: "2026-10-09", users: 20 },
+        { date: "2026-10-14", users: 30 },
+      ],
+      []
+    )
+    expect(c).toMatchObject({ prev7: 10, last7: 50, change_pct: 400 })
+  })
+
+  it("anchors on an explicit end date when the newest days had no traffic", () => {
+    const c = compareTraffic([{ date: "2026-10-01", users: 9 }], [], "2026-10-14")
+    expect(c).toMatchObject({ last7: 0, prev7: 9, change_pct: -100 })
+  })
+
   it("sorts pages by last7 and keeps five", () => {
     const pages = [1, 9, 3, 7, 5, 8, 2].map((n) => ({ path: `/p${n}`, last7: n, prev7: 0 }))
     expect(compareTraffic([], pages).top_pages.map((p) => p.path)).toEqual(["/p9", "/p8", "/p7", "/p5", "/p3"])
