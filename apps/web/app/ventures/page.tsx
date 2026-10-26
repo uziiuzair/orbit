@@ -1,4 +1,5 @@
 import Roster from "../../components/ventures/Roster"
+import VenturesError from "../../components/ventures/VenturesError"
 import { readRoster } from "../../lib/data"
 import "../../components/ventures/roster.css"
 
@@ -19,22 +20,7 @@ export default function VenturesPage() {
       </div>
     )
   }
-  if ("error" in view) {
-    const detail = view.error.replace(/^ventures\.yml has an error: /, "")
-    return (
-      <div className="page">
-        <h1 className="lede">
-          ventures.yml <em className="is-quiet">has an error</em>.
-        </h1>
-        <p className="r-error">
-          <code>{detail}</code>
-        </p>
-        <p className="r-sub">
-          Orbit will not write to it until it parses again. Fix it by hand in ~/.orbit/ventures.yml and this page follows.
-        </p>
-      </div>
-    )
-  }
+  if ("error" in view) return <VenturesError error={view.error} />
 
   const tracked = view.rows.filter((r) => r.track).length
   return (

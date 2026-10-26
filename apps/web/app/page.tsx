@@ -1,4 +1,5 @@
 import Dashboard from "../components/Dashboard"
+import VenturesError from "../components/ventures/VenturesError"
 import { readOrbit } from "../lib/data"
 import { headline, place } from "../lib/orbit-layout"
 
@@ -13,6 +14,7 @@ export default function Home() {
       </p>
     )
   }
+  if ("error" in data) return <VenturesError error={data.error} />
   const placed = place(data)
   const lede = headline(placed)
   return (

@@ -7,5 +7,6 @@ export const dynamic = "force-dynamic"
 export function GET() {
   const data = readOrbit()
   if (!data) return NextResponse.json({ error: "no database; run `orbit init`" }, { status: 503 })
+  if ("error" in data) return NextResponse.json(data, { status: 503 })
   return NextResponse.json(data)
 }

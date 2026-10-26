@@ -1,9 +1,22 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { computeLanes } from "./lanes.ts"
+
+// Every git call lanes.ts makes goes through execFileSync; wrapping it lets the
+// cache tests count spawns per repo without changing what git does.
+vi.mock("node:child_process", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:child_process")>()
+  return { ...real, execFileSync: vi.fn(real.execFileSync) }
+})
+const spawned = vi.mocked(execFileSync)
+
+/** Repos lanes.ts ran git in since the last reset, by the `-C` folder. */
+function gitCallsIn(folder: string): number {
+  return spawned.mock.calls.filter(([, args]) => Array.isArray(args) && args[0] === "-C" && args[1] === folder).length
+}
 
 const DAY = 86_400_000
 const now = new Date()
@@ -173,5 +186,92 @@ describe("repo facts", () => {
     worktree("x", "lane-x")
     commit(repo, "trunk moves")
     expect(computeLanes([repo], now).facts[0]!.removable_worktrees).toEqual([])
+  })
+})
+
+describe("cache", () => {
+  it("a second call with no git change is served without spawning git", () => {
+    commit(worktree("x", "lane-x"), "today")
+    mergedLane("feature-a", [2], 1)
+    const first = computeLanes([repo], now)
+    spawned.mockClear()
+    const second = computeLanes([repo], now)
+    expect(spawned).not.toHaveBeenCalled()
+    expect(second).toEqual(first)
+  })
+
+  it("state and session activity are applied on every call, not cached", () => {
+    const wt = worktree("x", "lane-x")
+    commit(wt, "stale", ago(3))
+    expect(computeLanes([repo], now).lanes[0]!.state).toBe("idle")
+    spawned.mockClear()
+    const sessionActivity = new Map([[wt, ago(1 / 24)]])
+    expect(computeLanes([repo], now, { sessionActivity }).lanes[0]!.state).toBe("open")
+    expect(spawned).not.toHaveBeenCalled()
+  })
+
+  it("a new commit invalidates", () => {
+    const wt = worktree("x", "lane-x")
+    commit(wt, "one")
+    expect(computeLanes([repo], now).lanes[0]!.ahead).toBe(1)
+    commit(wt, "two")
+    expect(computeLanes([repo], now).lanes[0]!.ahead).toBe(2)
+  })
+
+  it("a new worktree invalidates", () => {
+    run(repo, ["checkout", "-q", "-b", "lane-x"])
+    commit(repo, "work")
+    run(repo, ["checkout", "-q", "main"])
+    expect(computeLanes([repo], now).lanes[0]!.worktree).toBeNull()
+    run(repo, ["worktree", "add", "-q", ".claude/worktrees/x", "lane-x"])
+    expect(computeLanes([repo], now).lanes[0]!.worktree).toBe(join(repo, ".claude", "worktrees", "x"))
+  })
+
+  it("a newly dirty file invalidates, in the main checkout and in a worktree", () => {
+    const wt = worktree("x", "lane-x")
+    expect(computeLanes([repo], now).facts[0]!.dirty).toEqual([])
+    writeFileSync(join(repo, "new.txt"), "hi")
+    expect(computeLanes([repo], now).facts[0]!.dirty).toEqual([{ worktree: repo, files: 1 }])
+    writeFileSync(join(wt, "new.txt"), "hi")
+    expect(computeLanes([repo], now).facts[0]!.dirty).toEqual([
+      { worktree: repo, files: 1 },
+      { worktree: wt, files: 1 },
+    ])
+  })
+
+  it("a tracked file edited in place invalidates", () => {
+    writeFileSync(join(repo, "a.txt"), "one\n")
+    run(repo, ["add", "a.txt"])
+    commit(repo, "add a")
+    expect(computeLanes([repo], now).facts[0]!.dirty).toEqual([])
+    appendFileSync(join(repo, "a.txt"), "two\n")
+    expect(computeLanes([repo], now).facts[0]!.dirty).toEqual([{ worktree: repo, files: 1 }])
+  })
+
+  it("merge, checkout and worktree removal each invalidate", () => {
+    const wt = worktree("x", "lane-x")
+    commit(wt, "done", ago(2))
+    computeLanes([repo], now)
+    const changes: Array<() => void> = [
+      () => run(repo, ["merge", "--no-ff", "--no-edit", "lane-x"], ago(1)),
+      () => run(repo, ["checkout", "-q", "-b", "elsewhere"]),
+      () => run(repo, ["worktree", "remove", wt]),
+    ]
+    for (const change of changes) {
+      change()
+      spawned.mockClear()
+      computeLanes([repo], now)
+      expect(gitCallsIn(repo)).toBeGreaterThan(0)
+    }
+  })
+
+  it("a change in one repo recomputes only that repo", () => {
+    const other = initRepo("other")
+    computeLanes([repo, other], now)
+    commit(other, "moves")
+    spawned.mockClear()
+    computeLanes([repo, other], now)
+    expect(gitCallsIn(repo)).toBe(0)
+    expect(gitCallsIn(other)).toBeGreaterThan(0)
   })
 })

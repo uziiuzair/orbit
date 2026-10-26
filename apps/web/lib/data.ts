@@ -22,8 +22,27 @@ import { ribbonLevels, rosterStatus, venturesError } from "./roster.ts"
  * database or ventures.yml is a state to explain, not an error to throw.
  */
 
-function ventures(): VentureConfig[] | null {
-  return existsSync(venturesPath()) ? loadVentures() : null
+/** What a page shows instead of itself while ventures.yml does not parse. */
+export interface VenturesError {
+  error: string
+}
+
+/**
+ * ventures.yml, null when there is none yet. One the founder has hand-edited
+ * into an invalid state is reported, not thrown, so every page can say what
+ * is wrong with it instead of failing.
+ */
+function ventures(): VentureConfig[] | VenturesError | null {
+  if (!existsSync(venturesPath())) return null
+  try {
+    return loadVentures()
+  } catch (e) {
+    return { error: venturesError(e) }
+  }
+}
+
+function isError<T extends object>(v: T | VenturesError): v is VenturesError {
+  return "error" in v
 }
 
 function withDb<T>(fn: (db: ReturnType<typeof openReadonly>) => T): T | null {
@@ -38,9 +57,10 @@ function withDb<T>(fn: (db: ReturnType<typeof openReadonly>) => T): T | null {
 }
 
 /** The orbit, limited to the ventures marked tracked in ventures.yml. */
-export function readOrbit(): OrbitData | null {
-  const data = withDb((db) => orbitData(db))
+export function readOrbit(): OrbitData | VenturesError | null {
   const v = ventures()
+  if (v && isError(v)) return v
+  const data = withDb((db) => orbitData(db))
   if (!data || !v) return data
   const tracked = new Set(v.filter((x) => x.track).map((x) => x.id))
   return {
@@ -60,14 +80,17 @@ export interface VenturePage {
 
 /**
  * Everything the venture page shows. The lane graph is read from git on each
- * request rather than stored: it is a handful of read-only git calls per repo,
- * and a stored copy would lag the worktrees the founder is committing in. A
- * venture with no folders, or folders with no repo, gets an empty graph.
+ * request rather than stored: computeLanes keeps each repo's answer until its
+ * git state changes, so a refresh with nothing new costs stat calls, and a
+ * stored copy would lag the worktrees the founder is committing in. A venture
+ * with no folders, or folders with no repo, gets an empty graph.
  */
-export function readVenturePage(id: string): VenturePage | null {
+export function readVenturePage(id: string): VenturePage | VenturesError | null {
+  const all = ventures()
+  if (all && isError(all)) return all
   const venture = withDb((db) => orbitData(db, { recentPerVenture: 0 }).ventures.find((v) => v.id === id) ?? null)
   if (!venture) return null
-  const config = ventures()?.find((v) => v.id === id) ?? null
+  const config = all?.find((v) => v.id === id) ?? null
   const graph = computeLanes(config ? repoFolders(config.folders) : [], new Date())
   return { venture, config, graph, brief: null }
 }
@@ -128,22 +151,16 @@ function expandFolders(globs: string[]): string[] {
 /**
  * The Ventures page. Every venture in ventures.yml, tracked or not, with where
  * it sits on the orbit and six months of ledger activity, newest activity
- * first. A ventures.yml the founder has hand-edited into an invalid state is
- * reported, not thrown, so the page can say what is wrong with it.
+ * first.
  *
  * `waiting` comes from the agent's brief (Task 18) and open worktrees from git;
  * both read 0 here for now. Counting worktrees means git calls per repo on
  * every 30 s refresh of a page listing every venture, and the brief will carry
  * them anyway.
  */
-export function readRoster(): RosterView | { error: string } | null {
-  if (!existsSync(venturesPath())) return null
-  let config: VentureConfig[]
-  try {
-    config = loadVentures()
-  } catch (e) {
-    return { error: venturesError(e) }
-  }
+export function readRoster(): RosterView | VenturesError | null {
+  const config = ventures()
+  if (!config || isError(config)) return config
   const now = new Date()
   const ledger =
     withDb((db) => ({
