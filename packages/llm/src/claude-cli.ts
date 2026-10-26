@@ -24,6 +24,23 @@ import { spawn } from "node:child_process"
 //   like); this turns them off and leaves the claude.ai connectors in place.
 // - There is no --max-turns flag; the run is bounded by timeoutMs and the budget.
 //
+// Context the session would otherwise pick up (CLAUDE.md files, auto-memory)
+// - `--bare` would skip both, but it never reads OAuth: the probe answered "Not logged
+//   in · Please run /login" with zero tools, so the subscription login and the Gmail
+//   connector are both lost. Not usable.
+// - Env CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 stops every CLAUDE.md (user, project, rules,
+//   nested) from loading. Verified: with a CLAUDE.md holding a marker sentence in the
+//   cwd, the model repeated the marker without the variable and answered NONE with it,
+//   while the six Gmail read tools stayed visible.
+// - Auto-memory is off with the settings key `autoMemoryEnabled: false` (the init
+//   event's `memory_paths` disappears); env CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 is set as
+//   well. Both names were read out of the 2.1.302 binary, then checked live.
+//
+// Fail closed: the init event lists every tool the session can see. If that holds
+// anything outside req.allowedTools (plus StructuredOutput), the run is killed before
+// the model's first turn, since a missing --disallowedTools entry (a server the user
+// added later) would otherwise go unnoticed.
+//
 // Gmail connector visibility (the session's tool list is the init event's `tools`)
 // - With --strict-mcp-config the claude.ai connectors are NOT loaded: tools were only
 //   ["StructuredOutput", "mcp__orbit__exec"]. --restricted and `--setting-sources ""`
@@ -34,7 +51,8 @@ import { spawn } from "node:child_process"
 // - --disallowedTools DOES hide: an exact tool name removes that tool, and a bare
 //   server prefix ("mcp__claude_ai_Notion") or a wildcard ("mcp__claude_ai_Notion__*")
 //   removes the whole server from the init tool list. The caller must therefore deny
-//   every other server and every Gmail write tool by name.
+//   every other server and every Gmail write tool by name; the fail-closed check
+//   below catches what it misses.
 // - Exact Gmail tool names (prefix mcp__claude_ai_Gmail__):
 //   read:  search_threads, get_thread, get_message, list_labels, list_drafts, get_draft
 //   write: send_message, reply, forward, create_draft, update_draft, delete_draft,
@@ -192,7 +210,7 @@ export function buildArgs(req: AgentRunRequest): string[] {
     "--json-schema", JSON.stringify(req.schema),
     "--system-prompt", req.system,
     "--permission-mode", "dontAsk",
-    "--settings", JSON.stringify({ disableAllHooks: true }),
+    "--settings", JSON.stringify({ disableAllHooks: true, autoMemoryEnabled: false }),
   ]
   if (req.allowedTools.length > 0) args.push("--allowedTools", req.allowedTools.join(","))
   if (req.disallowedTools.length > 0) args.push("--disallowedTools", req.disallowedTools.join(","))
@@ -200,18 +218,60 @@ export function buildArgs(req: AgentRunRequest): string[] {
   return args
 }
 
+// The tools an init event line shows beyond what the request allows, or null when the
+// line is not the init event. An allowed entry naming a whole server ("mcp__orbit")
+// covers that server's tools, the same way --allowedTools reads it.
+export function unexpectedTools(line: string, allowedTools: string[]): string[] | null {
+  let e: unknown
+  try {
+    e = JSON.parse(line)
+  } catch {
+    return null
+  }
+  if (!isObject(e) || e.type !== "system" || e.subtype !== "init" || !Array.isArray(e.tools)) return null
+  const allowed = new Set([...allowedTools, STRUCTURED_OUTPUT])
+  return e.tools
+    .map(String)
+    .filter((t) => !allowed.has(t) && !allowedTools.some((a) => t.startsWith(`${a}__`)))
+}
+
 export async function runClaudeAgent(req: AgentRunRequest, spawnImpl: typeof spawn = spawn): Promise<AgentRunResult> {
   return new Promise((resolve) => {
     // detached makes the CLI the head of its own process group, so a timeout also
     // takes down the MCP servers it started.
-    const child = spawnImpl("claude", buildArgs(req), { cwd: req.cwd, stdio: ["pipe", "pipe", "pipe"], detached: true, shell: false })
+    // The two variables keep every CLAUDE.md and the auto-memory out of the session: the
+    // venture repo's agent instructions are not Orbit's, and memory would carry one
+    // run's context into the next.
+    const env = { ...process.env, CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }
+    const child = spawnImpl("claude", buildArgs(req), { cwd: req.cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true, shell: false })
     let stdout = ""
+    let pending = ""
     let stderr = ""
     let timedOut = false
+    let refused: string | undefined
+    let initSeen = false
     let spawnError: NodeJS.ErrnoException | undefined
     let settled = false
 
-    child.stdout?.on("data", (d: Buffer) => (stdout += d.toString()))
+    child.stdout?.on("data", (d: Buffer) => {
+      const text = d.toString()
+      stdout += text
+      if (initSeen) return
+      pending += text
+      const lines = pending.split("\n")
+      pending = lines.pop() ?? ""
+      for (const line of lines) {
+        const extra = unexpectedTools(line, req.allowedTools)
+        if (extra === null) continue
+        initSeen = true
+        pending = ""
+        if (extra.length > 0) {
+          refused = `unexpected tools visible: ${extra.join(", ")}`
+          kill()
+        }
+        break
+      }
+    })
     child.stderr?.on("data", (d: Buffer) => (stderr += d.toString()))
     // The prompt goes on stdin: it can be long, and argv is visible to every process.
     child.stdin?.on("error", () => {
@@ -239,6 +299,7 @@ export async function runClaudeAgent(req: AgentRunRequest, spawnImpl: typeof spa
       const parsed = parseStream(stdout.split("\n").filter((l) => l.trim() !== ""))
       const fail = (error: string) => resolve({ ...parsed, ok: false, error })
       if (spawnError) return fail(spawnError.code === "ENOENT" ? NOT_FOUND : spawnError.message)
+      if (refused) return fail(refused)
       if (timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)} s`)
       if (parsed.error === NO_RESULT && code !== 0) {
         const tail = stderr.trim().split("\n").slice(-5).join("\n")

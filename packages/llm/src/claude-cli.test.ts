@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events"
 import { readFileSync } from "node:fs"
 import { PassThrough } from "node:stream"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { claudeDoctor, parseStream, runClaudeAgent, type AgentRunRequest } from "./claude-cli.ts"
+import { claudeDoctor, parseStream, runClaudeAgent, unexpectedTools, type AgentRunRequest } from "./claude-cli.ts"
 
 const fixture = (name: string) =>
   readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8").split("\n").filter((l) => l.trim() !== "")
@@ -126,7 +126,7 @@ const req: AgentRunRequest = {
   schema: { type: "object", properties: { status: { type: "string" } }, required: ["status"] },
   cwd: "/tmp/venture",
   mcpConfigPath: "/tmp/orbit-mcp.json",
-  allowedTools: ["mcp__orbit__exec", "mcp__claude_ai_Gmail__search_threads"],
+  allowedTools: ["mcp__orbit__exec", "mcp__claude_ai_Gmail__search_threads", "mcp__claude_ai_Gmail__get_thread"],
   disallowedTools: ["mcp__claude_ai_Gmail__send_message", "mcp__claude_ai_Notion"],
   timeoutMs: 600_000,
 }
@@ -148,16 +148,20 @@ describe("runClaudeAgent", () => {
     expect(after("--output-format")).toBe("stream-json")
     expect(args).toContain("--verbose")
     expect(after("--tools")).toBe("")
-    expect(after("--allowedTools")).toBe("mcp__orbit__exec,mcp__claude_ai_Gmail__search_threads")
+    expect(after("--allowedTools")).toBe("mcp__orbit__exec,mcp__claude_ai_Gmail__search_threads,mcp__claude_ai_Gmail__get_thread")
     expect(after("--disallowedTools")).toBe("mcp__claude_ai_Gmail__send_message,mcp__claude_ai_Notion")
     expect(JSON.parse(after("--json-schema")!)).toEqual(req.schema)
     expect(after("--mcp-config")).toBe("/tmp/orbit-mcp.json")
     expect(after("--system-prompt")).toBe("You brief one venture.")
     expect(after("--permission-mode")).toBe("dontAsk")
-    expect(JSON.parse(after("--settings")!)).toEqual({ disableAllHooks: true })
+    expect(JSON.parse(after("--settings")!)).toEqual({ disableAllHooks: true, autoMemoryEnabled: false })
     expect(args).not.toContain("--strict-mcp-config")
     expect(after("--max-budget-usd")).toBe("0.5")
     expect(opts.cwd).toBe("/tmp/venture")
+    const env = opts.env as Record<string, string>
+    expect(env.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe("1")
+    expect(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1")
+    expect(env.PATH).toBe(process.env.PATH)
     // The prompt goes in on stdin, not argv.
     expect(args).not.toContain("Write the briefing.")
     expect(f.child().stdinText).toBe("Write the briefing.")
@@ -186,6 +190,27 @@ describe("runClaudeAgent", () => {
     expect(r.error).toBe("timed out after 600 s")
   })
 
+  it("kills the run as soon as init shows a tool outside the allowlist", async () => {
+    // The child never exits on its own: only the kill ends it.
+    const f = fakeSpawn((c) => setImmediate(() => c.stdout.write(fixture("stream-extra-tool.jsonl").map((l) => `${l}\n`).join(""))))
+    const r = await runClaudeAgent(req, f.impl)
+    expect(f.child().killed).toBe("SIGKILL")
+    expect(r.ok).toBe(false)
+    expect(r.error).toBe("unexpected tools visible: mcp__claude_ai_Gmail__send_message, mcp__plugin_example_example__write_file")
+  })
+
+  it("finds the init event when it arrives split across chunks", async () => {
+    const line = `${fixture("stream-extra-tool.jsonl")[0]!}\n`
+    const f = fakeSpawn((c) =>
+      setImmediate(() => {
+        c.stdout.write(line.slice(0, 40))
+        setImmediate(() => c.stdout.write(line.slice(40)))
+      }),
+    )
+    const r = await runClaudeAgent(req, f.impl)
+    expect(r.error).toMatch(/^unexpected tools visible: /)
+  })
+
   it("reports a missing binary plainly", async () => {
     const f = fakeSpawn((c) => setImmediate(() => c.emit("error", Object.assign(new Error("spawn claude ENOENT"), { code: "ENOENT" }))))
     const r = await runClaudeAgent(req, f.impl)
@@ -203,6 +228,20 @@ describe("runClaudeAgent", () => {
     const r = await runClaudeAgent(req, f.impl)
     expect(r.ok).toBe(false)
     expect(r.error).toBe("claude exited with code 1: Error: not logged in")
+  })
+})
+
+describe("unexpectedTools", () => {
+  const init = (tools: string[]) => JSON.stringify({ type: "system", subtype: "init", tools })
+
+  it("ignores lines that are not the init event", () => {
+    expect(unexpectedTools(JSON.stringify({ type: "system", subtype: "hook_started" }), [])).toBeNull()
+    expect(unexpectedTools("not json", [])).toBeNull()
+  })
+
+  it("allows StructuredOutput, exact names and whole-server entries", () => {
+    expect(unexpectedTools(init(["StructuredOutput", "mcp__orbit__exec", "mcp__orbit__read"]), ["mcp__orbit"])).toEqual([])
+    expect(unexpectedTools(init(["mcp__orbit__exec", "mcp__orbitx__exec"]), ["mcp__orbit"])).toEqual(["mcp__orbitx__exec"])
   })
 })
 
