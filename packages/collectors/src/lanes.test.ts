@@ -248,21 +248,49 @@ describe("cache", () => {
     expect(computeLanes([repo], now).facts[0]!.dirty).toEqual([{ worktree: repo, files: 1 }])
   })
 
-  it("merge, checkout and worktree removal each invalidate", () => {
+  // Every change below is an empty commit or a ref move, so no tracked file
+  // changes and the dirty fingerprint cannot mask a stale snapshot.
+  it("a merge, a checkout and a worktree removal each show in the result", () => {
     const wt = worktree("x", "lane-x")
-    commit(wt, "done", ago(2))
-    computeLanes([repo], now)
-    const changes: Array<() => void> = [
-      () => run(repo, ["merge", "--no-ff", "--no-edit", "lane-x"], ago(1)),
-      () => run(repo, ["checkout", "-q", "-b", "elsewhere"]),
-      () => run(repo, ["worktree", "remove", wt]),
-    ]
-    for (const change of changes) {
-      change()
-      spawned.mockClear()
-      computeLanes([repo], now)
-      expect(gitCallsIn(repo)).toBeGreaterThan(0)
-    }
+    commit(wt, "done", ago(1.5))
+    expect(computeLanes([repo], now).lanes[0]).toMatchObject({ state: "open", merged_at: null })
+
+    run(repo, ["merge", "--no-ff", "--no-edit", "lane-x"], ago(1))
+    let graph = computeLanes([repo], now)
+    expect(graph.lanes[0]).toMatchObject({ state: "merged", worktree: wt })
+    expect(graph.lanes[0]!.merged_at).not.toBeNull()
+    expect(graph.facts[0]!.removable_worktrees).toEqual([wt])
+
+    run(repo, ["worktree", "remove", wt])
+    graph = computeLanes([repo], now)
+    expect(graph.lanes[0]!.worktree).toBeNull()
+    expect(graph.facts[0]!.removable_worktrees).toEqual([])
+
+    run(repo, ["checkout", "-q", "-b", "elsewhere"])
+    expect(computeLanes([repo], now).facts[0]!.trunk).toBe("elsewhere")
+  })
+
+  it("a push and a later commit each move unpushed", () => {
+    const bare = join(root, "origin.git")
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare])
+    run(repo, ["remote", "add", "origin", bare])
+    commit(repo, "local one")
+    expect(computeLanes([repo], now).facts[0]!.unpushed).toBeNull()
+    run(repo, ["push", "-q", "-u", "origin", "main"])
+    expect(computeLanes([repo], now).facts[0]!.unpushed).toBe(0)
+    commit(repo, "local two")
+    expect(computeLanes([repo], now).facts[0]!.unpushed).toBe(1)
+    run(repo, ["push", "-q"])
+    expect(computeLanes([repo], now).facts[0]!.unpushed).toBe(0)
+  })
+
+  it("a deleted branch drops its lane", () => {
+    run(repo, ["checkout", "-q", "-b", "lane-y"])
+    commit(repo, "work")
+    run(repo, ["checkout", "-q", "main"])
+    expect(computeLanes([repo], now).lanes.map((l) => l.branch)).toEqual(["lane-y"])
+    run(repo, ["branch", "-q", "-D", "lane-y"])
+    expect(computeLanes([repo], now).lanes).toEqual([])
   })
 
   it("a change in one repo recomputes only that repo", () => {
