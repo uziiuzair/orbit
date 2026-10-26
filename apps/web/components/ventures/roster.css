@@ -213,3 +213,30 @@
   font-size: 13px;
 }
 .r-input:focus-visible { outline: 2px solid var(--a); outline-offset: 1px; }
+
+/* --- Google Analytics properties -------------------------------------------- */
+
+.r-ga { margin-top: 38px; }
+
+.r-ga-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 210px) minmax(150px, 220px) auto;
+  align-items: center;
+  gap: 18px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--ln);
+}
+
+.r-ga-connect {
+  max-width: 70ch;
+  margin: 12px 0 0;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--tx-2);
+}
+.r-ga-connect b { font-weight: 600; color: var(--tx); }
+.r-ga-connect code { font-family: var(--font-mono); font-size: 13px; color: var(--a); }
+
+@media (max-width: 760px) {
+  .r-ga-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; }
+}

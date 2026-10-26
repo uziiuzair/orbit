@@ -1,17 +1,27 @@
-import { existsSync, readdirSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import {
   activityRibbons,
   dbPath,
   expandHome,
   openReadonly,
+  orbitHome,
   orbitData,
   type OrbitData,
   type OrbitVenture,
 } from "@orbit/db"
-import { computeLanes, repoFolders, type LaneGraph } from "@orbit/collectors"
+import {
+  compareTraffic,
+  computeLanes,
+  propertyName,
+  repoFolders,
+  type GaProperty,
+  type LaneGraph,
+  type TrafficComparison,
+} from "@orbit/collectors"
 import { globMatcher, loadVentures, unclaimedRepos, venturesPath, type VentureConfig } from "@orbit/attribute"
 import { loadConfig } from "@orbit/daemon/config"
+import { suggestGaMapping } from "./ga-match.ts"
 import { place, type Ring } from "./orbit-layout.ts"
 import { ribbonLevels, rosterStatus, venturesError } from "./roster.ts"
 
@@ -74,6 +84,8 @@ export interface VenturePage {
   venture: OrbitVenture
   config: VentureConfig | null
   graph: LaneGraph
+  /** Null when the venture has no Google Analytics property mapped. */
+  traffic: Traffic | null
   /** The agent's briefing; always null until the agent exists (Task 18). */
   brief: null
 }
@@ -88,11 +100,97 @@ export interface VenturePage {
 export function readVenturePage(id: string): VenturePage | VenturesError | null {
   const all = ventures()
   if (all && isError(all)) return all
-  const venture = withDb((db) => orbitData(db, { recentPerVenture: 0 }).ventures.find((v) => v.id === id) ?? null)
-  if (!venture) return null
   const config = all?.find((v) => v.id === id) ?? null
+  const found = withDb((db) => {
+    const venture = orbitData(db, { recentPerVenture: 0 }).ventures.find((v) => v.id === id) ?? null
+    return venture && { venture, traffic: config?.ga_properties.length ? readTraffic(db, id) : null }
+  })
+  if (!found) return null
   const graph = computeLanes(config ? repoFolders(config.folders) : [], new Date())
-  return { venture, config, graph, brief: null }
+  return { ...found, config, graph, brief: null }
+}
+
+/** A mapped venture's last 14 days of visitors; `days` empty until the first snapshot lands. */
+export interface Traffic {
+  /** 14 calendar days ending at `end`, oldest first; days GA left out count 0. */
+  days: Array<{ date: string; users: number }>
+  end: string | null
+  comparison: TrafficComparison
+}
+
+const DAY_MS = 86_400_000
+
+/**
+ * Read from the snapshots the nightly GA collect wrote, never from Google at
+ * page load. The fortnight ends on the last snapshot run rather than the newest
+ * day with visitors: GA omits empty days, so a quiet site would otherwise look
+ * like it stopped at its last visit.
+ */
+function readTraffic(db: ReturnType<typeof openReadonly>, id: string): Traffic {
+  const top = db
+    .prepare(
+      "SELECT captured_at, value_text FROM metric_snapshot WHERE venture_id = ? AND metric = 'top_pages_7d' ORDER BY captured_at DESC LIMIT 1"
+    )
+    .get(id) as { captured_at: string; value_text: string | null } | undefined
+  const newest = db
+    .prepare("SELECT MAX(captured_at) d FROM metric_snapshot WHERE venture_id = ? AND metric = 'visitors_1d'")
+    .get(id) as { d: string | null }
+  const end = [top?.captured_at, newest.d].filter((x): x is string => !!x).sort().pop() ?? null
+  if (!end) return { days: [], end: null, comparison: compareTraffic([], []) }
+
+  const t = Date.parse(end)
+  const dates = Array.from({ length: 14 }, (_, i) => new Date(t - (13 - i) * DAY_MS).toISOString().slice(0, 10))
+  const rows = db
+    .prepare(
+      "SELECT captured_at date, value_int users FROM metric_snapshot WHERE venture_id = ? AND metric = 'visitors_1d' AND captured_at BETWEEN ? AND ?"
+    )
+    .all(id, dates[0], end) as Array<{ date: string; users: number | null }>
+  const byDate = new Map(rows.map((r) => [r.date, r.users ?? 0]))
+  const days = dates.map((date) => ({ date, users: byDate.get(date) ?? 0 }))
+
+  let pages: TrafficComparison["top_pages"] = []
+  try {
+    pages = top?.value_text ? ((JSON.parse(top.value_text) as TrafficComparison).top_pages ?? []) : []
+  } catch {
+    // A snapshot that does not parse costs the pages, not the chart.
+  }
+  return { days, end, comparison: compareTraffic(days, pages, end) }
+}
+
+/**
+ * The property list the last GA collect wrote to ~/.orbit/ga-properties.json.
+ * Null when there is none: Google Analytics is not connected, or no snapshot
+ * has run since it was.
+ */
+export function readGaProperties(): GaProperty[] | null {
+  const file = join(orbitHome(), "ga-properties.json")
+  if (!existsSync(file)) return null
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { properties?: GaProperty[] } | GaProperty[]
+    const list = Array.isArray(raw) ? raw : (raw.properties ?? [])
+    return list.filter((p) => typeof p?.id === "string").map((p) => ({ id: p.id, name: p.name ?? p.id, website: p.website ?? null }))
+  } catch {
+    return null
+  }
+}
+
+/** One property on the Ventures page, with the venture it belongs to. */
+export interface GaRow extends GaProperty {
+  /** The confirmed venture when ventures.yml names one, else the suggestion. */
+  venture: string | null
+  confirmed: boolean
+}
+
+/** What ventures.yml already says wins; a suggestion only fills a property no venture claims. */
+function gaRows(properties: GaProperty[], config: VentureConfig[]): GaRow[] {
+  const confirmed = new Map<string, string>()
+  for (const v of config) for (const p of v.ga_properties) confirmed.set(propertyName(p), v.id)
+  const suggested = new Map<string, string>()
+  for (const [venture, ids] of suggestGaMapping(properties, config)) for (const p of ids) suggested.set(p, venture)
+  return properties.map((p) => {
+    const mine = confirmed.get(propertyName(p.id))
+    return { ...p, venture: mine ?? suggested.get(p.id) ?? null, confirmed: mine !== undefined }
+  })
 }
 
 /** One venture on the roster, everything the row draws. */
@@ -118,6 +216,8 @@ export interface RosterView {
   root: string
   rows: RosterRow[]
   unclaimed: string[]
+  /** Null when Google Analytics has no property list yet. */
+  ga: GaRow[] | null
 }
 
 /**
@@ -195,5 +295,12 @@ export function readRoster(): RosterView | VenturesError | null {
   rows.sort((a, b) => (b.last_ts ?? "").localeCompare(a.last_ts ?? "") || a.name.localeCompare(b.name))
 
   const root = loadConfig().ooozzyRoot
-  return { now: now.toISOString(), root, rows, unclaimed: unclaimedRepos(root, config) }
+  const properties = readGaProperties()
+  return {
+    now: now.toISOString(),
+    root,
+    rows,
+    unclaimed: unclaimedRepos(root, config),
+    ga: properties && gaRows(properties, config),
+  }
 }

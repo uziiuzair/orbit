@@ -1,10 +1,22 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
-import { addVenture, editVentures, loadVentures, moveFolder, setTracked, splitFolder, unclaimedRepos, type VentureConfig } from "@orbit/attribute"
+import {
+  addVenture,
+  editVentures,
+  loadVentures,
+  moveFolder,
+  setGaProperties,
+  setTracked,
+  splitFolder,
+  unclaimedRepos,
+  type VentureConfig,
+} from "@orbit/attribute"
+import { propertyName } from "@orbit/collectors"
 import { open } from "@orbit/db"
 import { loadConfig } from "@orbit/daemon/config"
 import { reattributeVenture } from "@orbit/daemon/pipeline"
+import { readGaProperties } from "../../lib/data"
 import { collectNow } from "../../lib/live"
 import { venturesError } from "../../lib/roster"
 
@@ -74,5 +86,31 @@ export async function splitFolderAction(folder: string, from: string, newId: str
   editVentures((text) => splitFolder(text, folder, from, newId))
   await collectNow()
   reattribute()
+  refresh()
+}
+
+/**
+ * Confirm which venture a Google Analytics property belongs to, or that it
+ * belongs to none (`venture` null). A property counts for one venture only, so
+ * it leaves any other that listed it. The property must be one the last GA
+ * collect listed. Traffic follows on the next snapshot run, not here: this
+ * page never calls Google.
+ */
+export async function confirmGaProperty(property: string, venture: string | null): Promise<void> {
+  const known = ventures()
+  if (venture !== null && !known.some((v) => v.id === venture)) throw new Error(`unknown venture ${venture}`)
+  const id = propertyName(property)
+  if (!(readGaProperties() ?? []).some((p) => propertyName(p.id) === id)) {
+    throw new Error(`${property} is not a listed Google Analytics property`)
+  }
+  editVentures((text) => {
+    let out = text
+    for (const v of known) {
+      const kept = v.ga_properties.filter((p) => propertyName(p) !== id)
+      if (v.id === venture) out = setGaProperties(out, v.id, [...kept, id])
+      else if (kept.length !== v.ga_properties.length) out = setGaProperties(out, v.id, kept)
+    }
+    return out
+  })
   refresh()
 }

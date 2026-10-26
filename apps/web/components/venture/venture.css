@@ -458,3 +458,50 @@
 @media (max-width: 760px) {
   .v-lede { max-width: none; }
 }
+
+/* --- traffic --------------------------------------------------------------- */
+
+/* The foot holds the small blocks side by side across the page; one column when narrow. */
+.v-foot {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 46px;
+  margin-top: 38px;
+  padding-top: 24px;
+  border-top: 1px solid var(--ln);
+}
+
+.v-spark {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 38px;
+  margin: 12px 0 8px;
+  /* Zero-visitor days still show where they sit. */
+  border-bottom: 1px solid var(--ln);
+}
+
+.v-spark i {
+  flex: 1;
+  border-radius: 2px 2px 0 0;
+  background: color-mix(in srgb, var(--a) 55%, transparent);
+}
+
+.v-spark i[data-now] { background: var(--a); }
+
+.v-traffic-line {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--tx-2);
+}
+
+.v-traffic-line em { font-style: normal; }
+.v-traffic-line em[data-tone="up"] { color: var(--a-settled); }
+.v-traffic-line em[data-tone="down"] { color: var(--a-time); }
+
+.v-traffic .v-empty code { font-family: var(--font-mono); font-size: 13px; color: var(--a); }
+
+@media (max-width: 760px) {
+  .v-foot { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+}

@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { readOrbit, readVenturePage } from "./data.ts"
+import { open, upsertSnapshots, type SnapshotInput } from "@orbit/db"
+import { readGaProperties, readOrbit, readVenturePage } from "./data.ts"
 
 describe("a ventures.yml that does not parse", () => {
   let home: string
@@ -33,5 +34,70 @@ describe("a ventures.yml that does not parse", () => {
     writeFileSync(join(home, "ventures.yml"), "ventures: [unclosed\n")
     expect(readOrbit()).toEqual({ error: expect.stringMatching(/^ventures\.yml has an error: /) })
     expect(readVenturePage("arlo")).toEqual({ error: expect.stringMatching(/^ventures\.yml has an error: /) })
+  })
+})
+
+describe("traffic and GA properties", () => {
+  let home: string
+  const prev = process.env.ORBIT_HOME
+  const provenance = { endpoint: "test", property: "properties/1", fetched_at: "2026-10-27T00:00:00Z" }
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "orbit-data-"))
+    process.env.ORBIT_HOME = home
+    writeFileSync(
+      join(home, "ventures.yml"),
+      "ventures:\n  milega:\n    domains: [milega.pk]\n    ga_properties: [properties/1]\n  arlo:\n    folders: []\n"
+    )
+    const db = open()
+    db.prepare("INSERT INTO venture (id, name, status) VALUES (?, ?, 'active')").run("milega", "Milega")
+    db.prepare("INSERT INTO venture (id, name, status) VALUES (?, ?, 'active')").run("arlo", "Arlo")
+    // Ten visitors a day for the week before, twenty this week, with a gap GA left out.
+    const rows: SnapshotInput[] = []
+    for (let d = 14; d <= 27; d++) {
+      if (d === 25) continue
+      const date = `2026-10-${d}`
+      rows.push({
+        venture_id: "milega", metric: "visitors_1d", captured_at: date, period_start: date, period_end: date,
+        value_int: d >= 21 ? 20 : 10, source: "ga", source_kind: "provider_metric", provenance,
+      })
+    }
+    rows.push({
+      venture_id: "milega", metric: "top_pages_7d", captured_at: "2026-10-27", value_int: 120, source: "ga",
+      source_kind: "provider_metric", provenance,
+      value_text: JSON.stringify({ last7: 120, prev7: 70, change_pct: 71, top_pages: [{ path: "/c/", last7: 50, prev7: 20 }] }),
+    })
+    upsertSnapshots(db, rows)
+    db.close()
+  })
+
+  afterEach(() => {
+    if (prev === undefined) delete process.env.ORBIT_HOME
+    else process.env.ORBIT_HOME = prev
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  it("reads 14 calendar days of visitors, missing days as 0, from the snapshots", () => {
+    const page = readVenturePage("milega")
+    if (!page || "error" in page) throw new Error("no page")
+    expect(page.traffic!.end).toBe("2026-10-27")
+    expect(page.traffic!.days.map((d) => d.users)).toEqual([10, 10, 10, 10, 10, 10, 10, 20, 20, 20, 20, 0, 20, 20])
+    expect(page.traffic!.comparison).toMatchObject({ last7: 120, prev7: 70, change_pct: 71 })
+    expect(page.traffic!.comparison.top_pages).toEqual([{ path: "/c/", last7: 50, prev7: 20 }])
+  })
+
+  it("has no traffic for a venture with no mapped property", () => {
+    const page = readVenturePage("arlo")
+    if (!page || "error" in page) throw new Error("no page")
+    expect(page.traffic).toBeNull()
+  })
+
+  it("reads the property list in either shape, and null when there is none", () => {
+    expect(readGaProperties()).toBeNull()
+    const list = [{ id: "properties/1", name: "Milega", website: "https://milega.pk" }]
+    writeFileSync(join(home, "ga-properties.json"), JSON.stringify({ fetched_at: "x", properties: list }))
+    expect(readGaProperties()).toEqual(list)
+    writeFileSync(join(home, "ga-properties.json"), JSON.stringify(list))
+    expect(readGaProperties()).toEqual(list)
   })
 })

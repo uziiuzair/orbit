@@ -1,3 +1,4 @@
+import GaMapping from "../../components/ventures/GaMapping"
 import Roster from "../../components/ventures/Roster"
 import VenturesError from "../../components/ventures/VenturesError"
 import { readRoster } from "../../lib/data"
@@ -41,6 +42,7 @@ export default function VenturesPage() {
         being read.
       </p>
       <Roster rows={view.rows} unclaimed={view.unclaimed} root={view.root} now={view.now} />
+      <GaMapping rows={view.ga} ventures={view.rows.map((r) => ({ id: r.id, name: r.name }))} />
     </div>
   )
 }

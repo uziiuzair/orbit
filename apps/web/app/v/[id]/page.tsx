@@ -1,6 +1,7 @@
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import LaneMap from "../../../components/venture/LaneMap"
+import Traffic from "../../../components/venture/Traffic"
 import Waiting from "../../../components/venture/Waiting"
 import VenturesError from "../../../components/ventures/VenturesError"
 import { readVenturePage } from "../../../lib/data"
@@ -20,7 +21,7 @@ export default async function VenturePage({ params }: { params: Promise<{ id: st
   const page = readVenturePage(id)
   if (!page) notFound()
   if ("error" in page) return <VenturesError error={page.error} />
-  const { venture: v, config, graph } = page
+  const { venture: v, config, graph, traffic } = page
   const now = new Date(graph.now)
 
   const waiting = factsToWaiting(graph.facts)
@@ -91,6 +92,12 @@ export default async function VenturePage({ params }: { params: Promise<{ id: st
           </>
         )}
       </section>
+
+      {traffic && (
+        <div className="v-foot">
+          <Traffic label={config?.domains[0] ?? v.name} traffic={traffic} />
+        </div>
+      )}
     </div>
   )
 }

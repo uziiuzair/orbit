@@ -85,6 +85,20 @@ export function splitFolder(text: string, folder: string, from: string, newId: s
   return out
 }
 
+/**
+ * The Google Analytics properties a venture owns, replacing whatever it had.
+ * An empty list removes the key, the same as the schema's default.
+ */
+export function setGaProperties(text: string, id: string, ids: string[]): string {
+  const doc = parseDocument(text)
+  if (!doc.hasIn(["ventures", id])) throw new Error(`no venture "${id}" in ventures.yml`)
+  if (ids.length === 0) doc.deleteIn(["ventures", id, "ga_properties"])
+  else doc.setIn(["ventures", id, "ga_properties"], doc.createNode([...new Set(ids)]))
+  const out = doc.toString()
+  parseVentures(out)
+  return out
+}
+
 export function editVentures(fn: (text: string) => string, path: string = venturesPath()): void {
   writeFileSync(path, fn(readFileSync(path, "utf8")))
 }

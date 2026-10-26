@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { addVenture, moveFolder, setTracked, splitFolder, unclaimedRepos } from "./edit.ts"
+import { addVenture, moveFolder, setGaProperties, setTracked, splitFolder, unclaimedRepos } from "./edit.ts"
 import { parseVentures } from "./ventures.ts"
 
 const YML = `# my notes stay
@@ -94,5 +94,35 @@ ventures:
       expect(() => splitFolder(TWO, "~/ooozzy/arlo-x", "arlo", "persona")).toThrow(/exists/)
       expect(() => splitFolder(TWO, "~/ooozzy/arlo-x", "arlo", "Bad Id")).toThrow(/slug/)
     })
+  })
+})
+
+describe("ga_properties", () => {
+  const GA = `# top
+ventures:
+  milega:
+    folders: [~/ooozzy/milega] # app
+  arlo:
+    folders: [~/ooozzy/arlo]
+    ga_properties: [properties/9]
+`
+
+  it("sets a venture's properties and keeps comments", () => {
+    const out = setGaProperties(GA, "milega", ["properties/1", "properties/2"])
+    expect(parseVentures(out).find((v) => v.id === "milega")!.ga_properties).toEqual(["properties/1", "properties/2"])
+    expect(out).toContain("# top")
+    expect(out).toContain("# app")
+  })
+
+  it("replaces the list, and an empty list removes the key", () => {
+    const out = setGaProperties(GA, "arlo", ["properties/3"])
+    expect(parseVentures(out).find((v) => v.id === "arlo")!.ga_properties).toEqual(["properties/3"])
+    const none = setGaProperties(GA, "arlo", [])
+    expect(none).not.toContain("ga_properties")
+    expect(parseVentures(none).find((v) => v.id === "arlo")!.ga_properties).toEqual([])
+  })
+
+  it("refuses an unknown venture", () => {
+    expect(() => setGaProperties(GA, "ghost", ["properties/1"])).toThrow(/no venture/)
   })
 })
