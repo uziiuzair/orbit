@@ -18,20 +18,20 @@ describe("attribute stage", () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  it("attributes the ledger once and routes strays to unknown", () => {
+  it("attributes the ledger once and routes strays to unknown", async () => {
     const db = open(":memory:")
     const ventures = parseVentures(`ventures:\n  arlo:\n    folders: ["/r/arlo*"]\n`)
     ingestEvents(db, [
       { source: "git:///r/arlo", source_ref: "1", type: "git.commit", ts: "2026-10-01T00:00:00Z", subject: "/r/arlo-desktop", payload: {} },
       { source: "git:///r/misc", source_ref: "2", type: "git.commit", ts: "2026-10-01T00:00:00Z", subject: "/r/misc", payload: {} },
     ])
-    const r = runStage("attribute", { db, ventures, date: "2026-10-27" })
+    const r = await runStage("attribute", { db, ventures, date: "2026-10-27" })
     expect(r.summary).toEqual({ attributed: 2, by_venture: { arlo: 1, unknown: 1 } })
-    expect(runStage("attribute", { db, ventures, date: "2026-10-27" }).summary).toMatchObject({ attributed: 0 })
+    expect((await runStage("attribute", { db, ventures, date: "2026-10-27" })).summary).toMatchObject({ attributed: 0 })
     expect(db.prepare("SELECT status FROM run WHERE stage='attribute'").pluck().all()).toEqual(["ok", "ok"])
   })
 
-  it("re-decides path attributions when a folder moves, keeping the old call as history", () => {
+  it("re-decides path attributions when a folder moves, keeping the old call as history", async () => {
     const db = open(":memory:")
     const before = parseVentures(`ventures:\n  arlo:\n    folders: ["/r/arlo*"]\n  other:\n    folders: ["/r/other"]\n`)
     ingestEvents(db, [
@@ -39,7 +39,7 @@ describe("attribute stage", () => {
       { source: "git:///r/arlo", source_ref: "2", type: "git.commit", ts: "2026-10-01T00:00:00Z", subject: "/r/arlo", payload: {} },
       { source: "git:///r/arlo", source_ref: "3", type: "git.commit", ts: "2026-10-01T00:00:00Z", subject: "/r/arlo", body: "Venture: other", payload: {} },
     ])
-    runStage("attribute", { db, ventures: before, date: "2026-10-27" })
+    await runStage("attribute", { db, ventures: before, date: "2026-10-27" })
     const live = () =>
       db
         .prepare(
@@ -58,5 +58,12 @@ describe("attribute stage", () => {
     expect(reattributeVenture(db, after)).toBe(1)
     expect(live()).toEqual([{ r: "1", v: "vault" }, { r: "2", v: "arlo" }, { r: "3", v: "other" }])
     expect(db.prepare("SELECT count(*) FROM event_ventures").pluck().get()).toBe(4)
+  })
+
+  it("records ga as not connected, and stays ok, when no token exists", async () => {
+    const db = open(":memory:")
+    const ventures = parseVentures(`ventures:\n  arlo:\n    ga_properties: ["properties/000000001"]\n`)
+    const r = await runStage("snapshot", { db, ventures, date: "2026-10-27" })
+    expect(r).toMatchObject({ status: "ok", summary: { ga: "not connected" } })
   })
 })

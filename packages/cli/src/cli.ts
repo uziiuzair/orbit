@@ -33,14 +33,14 @@ program
   .description(`run a pipeline stage now, in the foreground (${STAGES.join("|")}|all)`)
   .argument("<stage>")
   .option("--date <date>", "YYYY-MM-DD", utcDate())
-  .action((stage: string, opts: { date: string }) => {
+  .action(async (stage: string, opts: { date: string }) => {
     if (stage !== "all" && !(STAGES as readonly string[]).includes(stage)) {
       program.error(`unknown stage "${stage}"`)
     }
     const db = open()
     const log = (msg: string, extra?: Record<string, unknown>) =>
       console.log(msg, extra && Object.keys(extra).length ? JSON.stringify(extra) : "")
-    const results = stage === "all" ? runAll({ db, date: opts.date, log }) : [runStage(stage as Stage, { db, date: opts.date, log })]
+    const results = stage === "all" ? await runAll({ db, date: opts.date, log }) : [await runStage(stage as Stage, { db, date: opts.date, log })]
     db.close()
     if (results.some((r) => r.status === "failed")) process.exitCode = 1
   })

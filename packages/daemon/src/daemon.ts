@@ -25,13 +25,14 @@ export function startDaemon({ foreground }: { foreground: boolean }): void {
   const web = startWeb(config.port, foreground)
   log.info({ port: config.port }, `orbit listening on http://127.0.0.1:${config.port}`)
 
+  const failed = (what: string) => (e: unknown) => log.error({ err: (e as Error).message }, `${what} failed`)
   const nightly = new Cron(config.schedule.nightly, () => {
-    runAll({ db, log: plog })
+    runAll({ db, log: plog }).catch(failed("nightly"))
   })
   if (config.schedule.light) {
-    new Cron(config.schedule.light, () => {
-      runStage("collect", { db, log: plog })
-      runStage("attribute", { db, log: plog })
+    new Cron(config.schedule.light, async () => {
+      await runStage("collect", { db, log: plog })
+      await runStage("attribute", { db, log: plog })
     })
   }
 
@@ -44,7 +45,7 @@ export function startDaemon({ foreground }: { foreground: boolean }): void {
       .get() as string | null
     if (!last || Date.now() - new Date(last).getTime() > MISSED_AFTER_MS) {
       log.info({ last }, "nightly missed, catching up")
-      runAll({ db, log: plog })
+      runAll({ db, log: plog }).catch(failed("catch-up"))
     }
   }
   setInterval(catchUp, 5 * 60_000)

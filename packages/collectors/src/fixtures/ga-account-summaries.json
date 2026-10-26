@@ -1,0 +1,12 @@
+{
+  "accountSummaries": [
+    {
+      "account": "accounts/000000010",
+      "displayName": "Synthetic Account",
+      "propertySummaries": [
+        { "property": "properties/000000001", "displayName": "Demo Site" },
+        { "property": "properties/000000002", "displayName": "Demo App" }
+      ]
+    }
+  ]
+}

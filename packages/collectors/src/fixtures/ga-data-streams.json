@@ -1,0 +1,5 @@
+{
+  "dataStreams": [
+    { "name": "properties/000000001/dataStreams/1", "type": "WEB_DATA_STREAM", "webStreamData": { "defaultUri": "https://demo.example.test" } }
+  ]
+}

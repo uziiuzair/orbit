@@ -16,6 +16,8 @@ const Venture = z.object({
   domains: z.array(z.string()).default([]),
   aliases: z.array(z.string()).default([]),
   calendar_prefixes: z.array(z.string()).default([]),
+  /** Google Analytics 4 property ids (`properties/123` or bare `123`) whose traffic belongs to this venture. */
+  ga_properties: z.array(z.string()).default([]),
 })
 
 export const VenturesFile = z.object({

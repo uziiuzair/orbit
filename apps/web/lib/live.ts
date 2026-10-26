@@ -17,12 +17,12 @@ declare global {
   var __orbitLive: NodeJS.Timeout | undefined
 }
 
-export function collectNow(): void {
+export async function collectNow(): Promise<void> {
   if (!existsSync(venturesPath())) return
   const db = open()
   try {
-    runStage("collect", { db })
-    runStage("attribute", { db })
+    await runStage("collect", { db })
+    await runStage("attribute", { db })
   } finally {
     db.close()
   }
@@ -31,11 +31,7 @@ export function collectNow(): void {
 export function startLive(): void {
   if (globalThis.__orbitLive) return
   const tick = () => {
-    try {
-      collectNow()
-    } catch (e) {
-      console.error("[orbit] live collect failed:", (e as Error).message)
-    }
+    collectNow().catch((e) => console.error("[orbit] live collect failed:", (e as Error).message))
   }
   tick()
   globalThis.__orbitLive = setInterval(tick, INTERVAL_MS)

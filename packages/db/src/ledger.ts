@@ -185,3 +185,53 @@ export function finishRun(db: DB, id: string, status: "ok" | "failed" | "partial
     id
   )
 }
+
+export interface SnapshotInput {
+  venture_id: string
+  metric: string
+  /** Day the value is about (or the run day), YYYY-MM-DD; part of the key. */
+  captured_at: string
+  period_start?: string | null
+  period_end?: string | null
+  value_num?: number | null
+  value_int?: number | null
+  value_text?: string | null
+  currency?: string | null
+  source: string
+  source_kind: "provider_metric" | "computed" | "scraped"
+  provenance: unknown
+}
+
+/**
+ * Write metric snapshots (docs/02). Idempotent on (venture_id, metric,
+ * captured_at): a re-run replaces the value and provenance of the same day.
+ */
+export function upsertSnapshots(db: DB, rows: SnapshotInput[]): { inserted: number; updated: number } {
+  const stmt = db.prepare(`
+    INSERT INTO metric_snapshot (venture_id, metric, captured_at, period_start, period_end, value_num, value_int, value_text, currency, source, source_kind, provenance)
+    VALUES (@venture_id, @metric, @captured_at, @period_start, @period_end, @value_num, @value_int, @value_text, @currency, @source, @source_kind, @provenance)
+    ON CONFLICT(venture_id, metric, captured_at) DO UPDATE SET
+      value_num = excluded.value_num, value_int = excluded.value_int,
+      value_text = excluded.value_text, provenance = excluded.provenance
+  `)
+  const exists = db.prepare("SELECT 1 FROM metric_snapshot WHERE venture_id = ? AND metric = ? AND captured_at = ?").pluck()
+  let inserted = 0
+  let updated = 0
+  db.transaction(() => {
+    for (const r of rows) {
+      if (exists.get(r.venture_id, r.metric, r.captured_at) !== undefined) updated++
+      else inserted++
+      stmt.run({
+        period_start: null,
+        period_end: null,
+        value_num: null,
+        value_int: null,
+        value_text: null,
+        currency: null,
+        ...r,
+        provenance: JSON.stringify(r.provenance),
+      })
+    }
+  })()
+  return { inserted, updated }
+}

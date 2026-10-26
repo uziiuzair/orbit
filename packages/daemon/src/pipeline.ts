@@ -2,12 +2,12 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { attribute, finishRun, outDir, startRun, syncVentures, unattributedEvents, utcDate, type DB, type EventRow } from "@orbit/db"
 import { buildLadder, loadVentures, type VentureConfig } from "@orbit/attribute"
-import { collectGit } from "@orbit/collectors"
+import { collectGa, collectGit, loadToken } from "@orbit/collectors"
 
 /**
  * The nightly stages (docs/01). Each is a function of (DB, config, clock),
  * writes its output to out/<date>/<stage>.json, and records a `run` row.
- * Phase 1 so far: collect (git) and attribute (rules ladder). The rest are
+ * Phase 1 so far: collect (git), attribute (rules ladder) and snapshot (Google Analytics). The rest are
  * accepted and recorded as no-ops so `orbit run all` already has its shape.
  */
 
@@ -27,7 +27,7 @@ export interface PipelineContext {
   log?: (msg: string, extra?: Record<string, unknown>) => void
 }
 
-export function runStage(stage: Stage, ctx: PipelineContext): StageResult {
+export async function runStage(stage: Stage, ctx: PipelineContext): Promise<StageResult> {
   const date = ctx.date ?? utcDate()
   const log = ctx.log ?? (() => {})
   const ventures = ctx.ventures ?? loadVentures()
@@ -35,7 +35,7 @@ export function runStage(stage: Stage, ctx: PipelineContext): StageResult {
   const run = startRun(ctx.db, stage)
   let result: StageResult
   try {
-    result = execute(stage, { db: ctx.db, date, ventures, log })
+    result = await execute(stage, { db: ctx.db, date, ventures, log })
   } catch (e) {
     result = { stage, status: "failed", summary: { error: (e as Error).message } }
   }
@@ -75,14 +75,17 @@ export function reattributeVenture(db: DB, ventures: VentureConfig[]): number {
   return changed
 }
 
-export function runAll(ctx: PipelineContext): StageResult[] {
-  return STAGES.map((s) => runStage(s, ctx))
+/** Sequential on purpose: later stages read what earlier ones wrote. */
+export async function runAll(ctx: PipelineContext): Promise<StageResult[]> {
+  const results: StageResult[] = []
+  for (const s of STAGES) results.push(await runStage(s, ctx))
+  return results
 }
 
-function execute(
+async function execute(
   stage: Stage,
   ctx: Required<Pick<PipelineContext, "db" | "date" | "ventures" | "log">>
-): StageResult {
+): Promise<StageResult> {
   switch (stage) {
     case "collect": {
       // Untracked ventures keep their rules, so attribution still knows them,
@@ -102,6 +105,13 @@ function execute(
         }
       })()
       return { stage, status: "ok", summary: { attributed: pending.length, by_venture: counts } }
+    }
+    case "snapshot": {
+      // No token is the normal state until `orbit connect ga` has been run;
+      // it must never fail the nightly.
+      if (!loadToken()) return { stage, status: "ok", summary: { ga: "not connected" } }
+      const ga = await collectGa({ ...ctx, ventures: ctx.ventures.filter((v) => v.track) })
+      return { stage, status: ga.status, summary: { ga } }
     }
     default:
       return { stage, status: "ok", summary: { skipped: "not built yet (docs/07)" } }

@@ -32,7 +32,7 @@ function refresh(): void {
 export async function setTrack(id: string, track: boolean): Promise<void> {
   if (!ventures().some((v) => v.id === id)) throw new Error(`unknown venture ${id}`)
   editVentures((text) => setTracked(text, id, track))
-  if (track) collectNow()
+  if (track) await collectNow()
   refresh()
 }
 
@@ -42,7 +42,7 @@ export async function trackRepo(folder: string): Promise<void> {
   const id = folder.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "")
   const base = root.replace(/\/+$/, "")
   editVentures((text) => addVenture(text, id, [`${base}/${folder}`]))
-  collectNow()
+  await collectNow()
   refresh()
 }
 
@@ -62,7 +62,7 @@ export async function moveFolderAction(folder: string, from: string, to: string)
   if (!known.some((v) => v.id === from)) throw new Error(`unknown venture ${from}`)
   if (!known.some((v) => v.id === to)) throw new Error(`unknown venture ${to}`)
   editVentures((text) => moveFolder(text, folder, from, to))
-  collectNow()
+  await collectNow()
   reattribute()
   refresh()
 }
@@ -72,7 +72,7 @@ export async function splitFolderAction(folder: string, from: string, newId: str
   if (!known.some((v) => v.id === from)) throw new Error(`unknown venture ${from}`)
   if (known.some((v) => v.id === newId)) throw new Error(`venture ${newId} already exists`)
   editVentures((text) => splitFolder(text, folder, from, newId))
-  collectNow()
+  await collectNow()
   reattribute()
   refresh()
 }
