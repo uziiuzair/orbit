@@ -1,115 +1,94 @@
 import Link from "next/link"
 import { notFound } from "next/navigation"
-import type { TimelineEvent } from "@orbit/db"
-import { readVenture } from "../../../lib/data"
-import { age, daysSince, isQuiet } from "../../../lib/orbit-layout"
+import LaneMap from "../../../components/venture/LaneMap"
+import Waiting from "../../../components/venture/Waiting"
+import { readVenturePage } from "../../../lib/data"
+import { factsToWaiting, fallbackSentence, laneStory, windowDays, type LaneStoryData } from "../../../lib/venture-view"
+import "../../../components/venture/venture.css"
 
 export const dynamic = "force-dynamic"
 
-const TYPE_LABEL: Record<string, string> = { "git.commit": "Commit" }
-
-/** Group newest-first events under their local calendar day. */
-function byDay(events: TimelineEvent[]): Array<[string, TimelineEvent[]]> {
-  const days = new Map<string, TimelineEvent[]>()
-  for (const e of events) {
-    const label = new Date(e.ts).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" })
-    days.set(label, [...(days.get(label) ?? []), e])
-  }
-  return [...days]
-}
-
-function repoOf(e: TimelineEvent): string | null {
-  return e.subject?.split("/").filter(Boolean).at(-1) ?? null
-}
-
+/**
+ * The venture page, top half: the sentence, what waits on the founder, and the
+ * lane map. Until the agent has prepared a briefing, every word here is read
+ * off git by code, so the page is useful the first time it opens and never
+ * says more than git knows.
+ */
 export default async function VenturePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const detail = readVenture(id)
-  if (!detail) notFound()
-  const { venture: v, config, timeline } = detail
-  const now = new Date(detail.now)
-  const d = daysSince(v.last_ts, now)
-  const quiet = isQuiet(d, v.events_90d)
+  const page = readVenturePage(id)
+  if (!page) notFound()
+  const { venture: v, config, graph } = page
+  const now = new Date(graph.now)
+
+  const waiting = factsToWaiting(graph.facts)
+  const sentence = fallbackSentence(v.name, graph, waiting)
+  const days = windowDays(graph)
+  const hasRepo = graph.facts.length > 0
+
+  const stories: Record<string, LaneStoryData> = {}
+  for (const lane of graph.lanes) stories[lane.id] = laneStory(lane, graph.facts, now)
+  // Open the story most worth reading: a lane with something waiting, then the
+  // newest lane still in flight, then simply the newest.
+  const initial =
+    graph.lanes.find((l) => stories[l.id]!.note)?.id ??
+    graph.lanes.find((l) => l.state === "open")?.id ??
+    graph.lanes[0]?.id ??
+    null
+  const notPushed = graph.facts.some((f) => f.unpushed !== 0)
 
   return (
-    <div className="page">
-      <Link className="ghost back" href="/">
-        Back to the orbit
-      </Link>
+    <div className="page v-page">
+      <nav className="v-crumb" aria-label="Breadcrumb">
+        <Link href="/">Your Orbit</Link>
+        <span aria-hidden> / </span>
+        <span className="v-crumb-here" aria-current="page">
+          {v.name}
+        </span>
+      </nav>
 
-      <h1 className="lede venture-name">{v.name}</h1>
-      <p className="venture-sub">
-        {v.last_ts ? `Last touched ${age(d)}` : "No activity in the ledger yet"}
-        {quiet && <span className="is-quiet"> · gone quiet</span>}
-        {config && !config.track && " · not tracked"}
-      </p>
+      <h1 className="v-lede">
+        {sentence.before}
+        <em data-tone={waiting.length > 0 ? "time" : "hot"}>{sentence.hot}</em>
+        {sentence.after}
+      </h1>
 
-      <dl className="stats">
-        <div>
-          <dt>This week</dt>
-          <dd className="tabular">{v.events_7d}</dd>
-        </div>
-        <div>
-          <dt>This month</dt>
-          <dd className="tabular">{v.events_30d}</dd>
-        </div>
-        <div>
-          <dt>Last 90 days</dt>
-          <dd className="tabular">{v.events_90d}</dd>
-        </div>
-        <div>
-          <dt>All time</dt>
-          <dd className="tabular">{v.events_total.toLocaleString()}</dd>
-        </div>
-        <div>
-          <dt>First seen</dt>
-          <dd className="tabular">{v.first_ts?.slice(0, 10) ?? "never"}</dd>
-        </div>
-      </dl>
-
-      {config && config.folders.length > 0 && (
-        <p className="venture-folders">
-          {config.folders.map((f) => (
-            <code key={f}>{f}</code>
-          ))}
+      {page.brief === null && (
+        <p className="v-preparing">
+          <i className="v-preparing-dot" aria-hidden />
+          Preparing your briefing. Until it is ready, this page shows what git alone can tell.
         </p>
       )}
 
-      <header className="view-head">
-        <span>Timeline</span>
-        <span className="view-head-note">
-          {timeline.length < v.events_total ? `Latest ${timeline.length} of ${v.events_total.toLocaleString()}` : "Everything in the ledger"}
-        </span>
-      </header>
+      <Waiting items={waiting} checked={hasRepo} />
 
-      {timeline.length === 0 ? (
-        <p className="empty-line">Nothing attributed to {v.name} yet.</p>
-      ) : (
-        <div className="timeline">
-          {byDay(timeline).map(([day, events]) => (
-            <section key={day} className="tl-day">
-              <h2 className="tl-date">{day}</h2>
-              <ol>
-                {events.map((e) => (
-                  <li key={e.event_id} className="tl-item">
-                    <span className="tl-time tabular">
-                      {new Date(e.ts).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
-                    </span>
-                    <span className="tl-body">
-                      <span className="tl-title">{e.title || TYPE_LABEL[e.type] || e.type}</span>
-                      <span className="tl-meta">
-                        {TYPE_LABEL[e.type] ?? e.type}
-                        {repoOf(e) && ` · ${repoOf(e)}`}
-                        {e.type === "git.commit" && ` · ${e.source_ref.slice(0, 7)}`}
-                      </span>
-                    </span>
-                  </li>
+      <section className="v-section v-lanes" aria-labelledby="v-lanes-label">
+        <h2 className="v-label" id="v-lanes-label">
+          Lanes · last {days} {days === 1 ? "day" : "days"}
+        </h2>
+        {!hasRepo ? (
+          <p className="v-empty">
+            No git repository in {v.name}&rsquo;s folders, so there are no lanes to draw.
+            {config && config.folders.length > 0 && (
+              <span className="v-folders">
+                {config.folders.map((f) => (
+                  <code key={f}>{f}</code>
                 ))}
-              </ol>
-            </section>
-          ))}
-        </div>
-      )}
+              </span>
+            )}
+          </p>
+        ) : (
+          <>
+            <LaneMap graph={graph} stories={stories} notPushed={notPushed} initial={initial} />
+            {graph.lanes.length === 0 && (
+              <p className="v-empty">
+                No branch left or rejoined {graph.trunk_label} in the last {days} days. Work committed straight to{" "}
+                {graph.trunk_label} does not draw a lane.
+              </p>
+            )}
+          </>
+        )}
+      </section>
     </div>
   )
 }

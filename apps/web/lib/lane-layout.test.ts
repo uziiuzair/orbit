@@ -101,3 +101,39 @@ describe("layoutLanes", () => {
     expect(p!.d).toMatch(/^M[\d.]+ 150 C.* H[\d.]+ C.* [\d.]+ 150$/)
   })
 })
+
+describe("layoutLanes with compressed time", () => {
+  const busy = graph([
+    lane("a", local(25, 20), local(25, 21)),
+    lane("b", local(25, 20), local(25, 22)),
+    lane("c", local(25, 21), local(25, 23)),
+  ])
+
+  it("gives a short burst of lanes room that a linear axis does not", () => {
+    const width = (l: ReturnType<typeof layoutLanes>, i: number) => {
+      const xs = l.paths[i]!.d.match(/M([\d.]+)/)!
+      return l.paths[i]!.end.x - Number(xs[1])
+    }
+    const linear = layoutLanes(busy, W, H)
+    const bent = layoutLanes(busy, W, H, { compress: 0.6 })
+    expect(width(linear, 0)).toBeLessThan(15)
+    expect(width(bent, 0)).toBeGreaterThan(3 * width(linear, 0))
+  })
+
+  it("keeps time order, the window ends, and day ticks in sequence", () => {
+    const l = layoutLanes(busy, W, H, { compress: 0.6 })
+    expect(l.days[0]!.x).toBe(20)
+    expect(l.now.x).toBe(W - 20)
+    const dx = l.days.map((d) => d.x)
+    expect([...dx].sort((a, b) => a - b)).toEqual(dx)
+    const ends = l.paths.map((p) => p.end.x)
+    expect(ends[0]!).toBeLessThan(ends[1]!)
+    expect(ends[1]!).toBeLessThan(ends[2]!)
+  })
+
+  it("is linear when there is nothing to compress", () => {
+    const g = graph([lane("a", START, null)])
+    const bent = layoutLanes(g, W, H, { compress: 0.6 }).days
+    layoutLanes(g, W, H).days.forEach((d, i) => expect(bent[i]!.x).toBeCloseTo(d.x, 6))
+  })
+})

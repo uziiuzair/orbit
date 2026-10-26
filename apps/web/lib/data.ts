@@ -3,11 +3,10 @@ import {
   dbPath,
   openReadonly,
   orbitData,
-  ventureTimeline,
   type OrbitData,
   type OrbitVenture,
-  type TimelineEvent,
 } from "@orbit/db"
+import { computeLanes, repoFolders, type LaneGraph } from "@orbit/collectors"
 import { loadVentures, unclaimedRepos, venturesPath, type VentureConfig } from "@orbit/attribute"
 import { loadConfig } from "@orbit/daemon/config"
 
@@ -46,25 +45,26 @@ export function readOrbit(): OrbitData | null {
   }
 }
 
-export interface VentureDetail {
-  now: string
+export interface VenturePage {
   venture: OrbitVenture
   config: VentureConfig | null
-  timeline: TimelineEvent[]
+  graph: LaneGraph
+  /** The agent's briefing; always null until the agent exists (Task 18). */
+  brief: null
 }
 
-export function readVenture(id: string): VentureDetail | null {
-  return withDb((db) => {
-    const data = orbitData(db, { recentPerVenture: 0 })
-    const venture = data.ventures.find((v) => v.id === id)
-    if (!venture) return null
-    return {
-      now: data.now,
-      venture,
-      config: ventures()?.find((v) => v.id === id) ?? null,
-      timeline: ventureTimeline(db, id),
-    }
-  })
+/**
+ * Everything the venture page shows. The lane graph is read from git on each
+ * request rather than stored: it is a handful of read-only git calls per repo,
+ * and a stored copy would lag the worktrees the founder is committing in. A
+ * venture with no folders, or folders with no repo, gets an empty graph.
+ */
+export function readVenturePage(id: string): VenturePage | null {
+  const venture = withDb((db) => orbitData(db, { recentPerVenture: 0 }).ventures.find((v) => v.id === id) ?? null)
+  if (!venture) return null
+  const config = ventures()?.find((v) => v.id === id) ?? null
+  const graph = computeLanes(config ? repoFolders(config.folders) : [], new Date())
+  return { venture, config, graph, brief: null }
 }
 
 export interface ProjectsView {

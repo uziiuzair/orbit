@@ -1,0 +1,456 @@
+/*
+ * The venture page (docs/superpowers/specs/2026-10-27-venture-briefing-design.md,
+ * "The venture page"), after the approved A + B mockup. Dayline grammar: no
+ * cards, hairlines and type scale for structure, the mood accent for the hot
+ * phrase and the now-mark, the time accent for anything still open, the
+ * settled accent for things resolved well. Every colour is a ground token or a
+ * mix of one, so the page holds through all six phases of the day.
+ */
+
+.v-page { --v-measure: 760px; }
+
+/* --- header ---------------------------------------------------------------- */
+
+.v-crumb {
+  margin: 0 0 14px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--tx-3);
+}
+
+.v-crumb a {
+  color: inherit;
+  text-decoration: none;
+  transition: color 0.2s;
+}
+
+.v-crumb a:hover { color: var(--tx); }
+.v-crumb-here { color: var(--a); }
+
+/* The one sentence. Display face at opsz 130, the hot phrase lit. */
+.v-lede {
+  margin: 0 0 30px;
+  max-width: 24ch;
+  font-family: var(--font-display);
+  font-variation-settings: "opsz" 130, "SOFT" 46, "WONK" 1;
+  font-size: clamp(1.9rem, 3.2vw, 2.5rem);
+  line-height: 1.12;
+  letter-spacing: -0.028em;
+  font-weight: 560;
+  color: var(--tx);
+  text-wrap: balance;
+}
+
+.v-lede em { font-style: normal; color: var(--a); }
+.v-lede em[data-tone="time"] { color: var(--a-time); }
+
+/* Stands where the briefing's paragraph will go, so the page does not jump
+   when the briefing arrives. */
+.v-preparing {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: var(--v-measure);
+  margin: -14px 0 34px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--tx-3);
+}
+
+.v-preparing-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--a-time);
+  animation: v-pulse 2.4s ease-in-out infinite;
+}
+
+/* --- sections -------------------------------------------------------------- */
+
+.v-section + .v-section { margin-top: 38px; }
+
+.v-label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  font-family: var(--font-body);
+  font-variation-settings: normal;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--tx-2);
+}
+
+.v-label-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--a-time);
+}
+
+.v-empty {
+  max-width: 62ch;
+  margin: 12px 0 0;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--tx-2);
+}
+
+.v-folders { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; }
+
+.v-folders code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--tx-3);
+}
+
+/* --- waiting on you -------------------------------------------------------- */
+
+.v-wait {
+  max-width: var(--v-measure);
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.v-wait li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 10px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--ln);
+}
+
+.v-wait-dot {
+  width: 9px;
+  height: 9px;
+  margin-top: 7px;
+  border-radius: 50%;
+  background: var(--a-time);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--a-time) 14%, transparent);
+}
+
+/* A decision is open, not overdue: the same accent, drawn as a ring. */
+.v-wait li[data-kind="decide"] .v-wait-dot {
+  background: transparent;
+  border: 1.5px solid var(--a-time);
+  box-shadow: none;
+}
+
+.v-wait strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--tx);
+}
+
+.v-wait small {
+  display: block;
+  margin-top: 2px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--tx-2);
+}
+
+.v-clear {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  max-width: var(--v-measure);
+  margin: 12px 0 0;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--ln);
+  font-size: 14.5px;
+  color: var(--tx-2);
+}
+
+.v-clear em { font-style: normal; font-weight: 600; color: var(--a-settled); }
+
+.v-clear-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--a-settled);
+  transform: translateY(-1px);
+}
+
+/* --- source marker --------------------------------------------------------- */
+
+.v-src {
+  position: relative;
+  display: inline-block;
+  margin-left: 6px;
+}
+
+.v-src-mark {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px dotted color-mix(in srgb, var(--tx) 30%, transparent);
+  background: transparent;
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  color: var(--tx-3);
+  white-space: nowrap;
+  transition: color 0.18s, border-color 0.18s;
+}
+
+.v-src-mark:hover,
+.v-src[data-open] .v-src-mark { color: var(--tx); border-bottom-color: var(--a); }
+
+/* Opaque: it floats over prose and must not let the sky read through it. */
+.v-src-pop {
+  position: absolute;
+  z-index: 6;
+  left: 0;
+  bottom: calc(100% + 8px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 220px;
+  max-width: 380px;
+  padding: 10px 13px 11px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid color-mix(in srgb, var(--tx) 20%, transparent);
+  box-shadow: 0 16px 34px -16px rgb(0 0 0 / 0.45);
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: normal;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(3px);
+  transition: opacity 0.16s, transform 0.16s, visibility 0s linear 0.16s;
+}
+
+.v-src:hover .v-src-pop,
+.v-src:focus-within .v-src-pop,
+.v-src[data-open] .v-src-pop {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity 0.16s, transform 0.16s, visibility 0s;
+}
+
+.v-src-head {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--tx-3);
+}
+
+.v-src-item { display: flex; flex-direction: column; gap: 2px; }
+
+.v-src-label,
+.v-src-item a {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--tx);
+}
+
+.v-src-item a { text-decoration: none; border-bottom: 1px solid var(--ln-2); align-self: flex-start; }
+.v-src-item a:hover { border-color: var(--a); }
+
+.v-src-item q {
+  color: var(--tx-2);
+  overflow-wrap: anywhere;
+}
+
+/* --- lane map -------------------------------------------------------------- */
+
+.v-map-wrap { width: 100%; margin-top: 12px; }
+
+.v-map {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.v-days line { stroke: var(--tx); stroke-opacity: 0.08; }
+
+.v-trunk {
+  stroke: var(--tx);
+  stroke-opacity: 0.35;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.v-t-mono {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  fill: var(--tx-3);
+}
+
+.v-t-mono[data-time] { fill: var(--a-time); }
+
+.v-t-strong {
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+  fill: var(--tx);
+}
+
+.v-t-strong[data-time] { fill: var(--a-time); }
+
+.v-t-note {
+  font-family: var(--font-body);
+  font-size: 12px;
+  fill: var(--a-time);
+}
+
+/* A halo from the ground itself, so a name reads where it crosses a line. */
+.v-t-halo {
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  stroke-opacity: 0.85;
+}
+
+.v-lane { cursor: pointer; outline: none; }
+
+.v-lane-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+}
+
+.v-lane-line {
+  fill: none;
+  stroke: var(--lane);
+  stroke-width: 2;
+  stroke-linecap: round;
+  transition: stroke-width 0.18s, opacity 0.18s, filter 0.18s;
+  animation: v-draw 0.9s cubic-bezier(.3, .7, .2, 1) both;
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+
+.v-lane[data-state="idle"] .v-lane-line { stroke-dasharray: 4 5; animation-name: v-fade; }
+
+.v-lane-end {
+  fill: var(--bg);
+  stroke: var(--lane);
+  stroke-width: 2;
+  pointer-events: none;
+  transition: r 0.18s;
+}
+
+.v-lane[data-hover] .v-lane-line,
+.v-lane:focus-visible .v-lane-line { stroke-width: 3; }
+
+.v-lane[data-selected] .v-lane-line {
+  stroke-width: 3;
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--lane) 60%, transparent));
+}
+
+.v-lane[data-selected] .v-lane-end { stroke-width: 2.5; }
+
+/* Pointing at one lane quiets the rest, so its whole run reads at a glance. */
+.v-map[data-hovering] .v-lane:not([data-hover]):not([data-selected]) .v-lane-line { opacity: 0.32; }
+.v-map[data-hovering] .v-labels g:not([data-hover]):not([data-selected]) { opacity: 0.45; }
+
+.v-labels g { cursor: pointer; transition: opacity 0.18s; }
+
+.v-now-dot { fill: var(--a); }
+
+.v-now-glow {
+  fill: var(--a);
+  opacity: 0.16;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: v-breathe 3.2s ease-in-out infinite;
+}
+
+/* --- selected lane story --------------------------------------------------- */
+
+.v-story { max-width: var(--v-measure); margin-top: 6px; }
+
+.v-story-label { align-items: center; }
+
+.v-story-swatch {
+  width: 18px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--lane);
+}
+
+.v-story-swatch[data-state="idle"] {
+  background: repeating-linear-gradient(90deg, var(--lane) 0 4px, transparent 4px 9px);
+}
+
+.v-story-name { color: var(--tx); }
+
+.v-story-state {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  color: var(--a-time);
+}
+
+.v-story-state[data-state="merged"] { color: var(--a-settled); }
+
+.v-story-title {
+  margin: 6px 0 8px;
+  font-family: var(--font-display);
+  font-variation-settings: "opsz" 48, "SOFT" 44, "WONK" 1;
+  font-size: 24px;
+  line-height: 1.2;
+  font-weight: 560;
+  letter-spacing: -0.012em;
+  color: var(--tx);
+  overflow-wrap: anywhere;
+}
+
+.v-story p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--tx-2);
+}
+
+/* --- motion ---------------------------------------------------------------- */
+
+@keyframes v-draw {
+  from { stroke-dashoffset: 1; stroke-dasharray: 1; }
+  to { stroke-dashoffset: 0; stroke-dasharray: 1; }
+}
+
+@keyframes v-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes v-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@keyframes v-breathe {
+  0%, 100% { opacity: 0.16; transform: scale(1); }
+  50% { opacity: 0.3; transform: scale(1.18); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v-lane-line,
+  .v-now-glow,
+  .v-preparing-dot { animation: none; }
+}
+
+@media (max-width: 760px) {
+  .v-lede { max-width: none; }
+}
