@@ -130,6 +130,38 @@ export function orbitData(db: DB, opts: OrbitOptions = {}): OrbitData {
   return { now: now.toISOString(), ventures, edges, ledger: { events, unknown, last_collect } }
 }
 
+/**
+ * Live event counts per venture in fixed cells counted back from `now`, oldest
+ * first: the roster's activity ribbon. Cells are whole `cellDays` spans ending
+ * at `now`, so the last cell is always "the last two weeks" however the
+ * calendar falls. An event stamped slightly in the future (clock skew between
+ * machines) counts as now. Every venture gets a row, even one with no events.
+ */
+export function activityRibbons(db: DB, now: Date, cells = 26, cellDays = 14): Map<string, number[]> {
+  const since = new Date(now.getTime() - cells * cellDays * DAY).toISOString().replace(/\.\d{3}Z$/, "Z")
+  const out = new Map<string, number[]>()
+  for (const id of db.prepare("SELECT id FROM venture").pluck().all() as string[]) {
+    out.set(id, new Array<number>(cells).fill(0))
+  }
+  const rows = db
+    .prepare(
+      `SELECT ev.venture_id AS id,
+              MAX(0, CAST((julianday(@now) - julianday(e.ts)) / @cellDays AS INTEGER)) AS back,
+              COUNT(*) AS n
+       FROM event_ventures ev JOIN events e USING (event_id)
+       WHERE ev.superseded_by IS NULL AND e.ts >= @since
+       GROUP BY id, back`
+    )
+    .all({ now: now.toISOString(), cellDays, since }) as Array<{ id: string; back: number; n: number }>
+  for (const r of rows) {
+    if (r.back >= cells) continue
+    const row = out.get(r.id) ?? new Array<number>(cells).fill(0)
+    row[cells - 1 - r.back] = r.n
+    out.set(r.id, row)
+  }
+  return out
+}
+
 export interface TimelineEvent extends OrbitActivity {
   source: string
   source_ref: string

@@ -1,14 +1,19 @@
-import { existsSync } from "node:fs"
+import { existsSync, readdirSync, statSync } from "node:fs"
+import { dirname, join } from "node:path"
 import {
+  activityRibbons,
   dbPath,
+  expandHome,
   openReadonly,
   orbitData,
   type OrbitData,
   type OrbitVenture,
 } from "@orbit/db"
 import { computeLanes, repoFolders, type LaneGraph } from "@orbit/collectors"
-import { loadVentures, unclaimedRepos, venturesPath, type VentureConfig } from "@orbit/attribute"
+import { globMatcher, loadVentures, unclaimedRepos, venturesPath, type VentureConfig } from "@orbit/attribute"
 import { loadConfig } from "@orbit/daemon/config"
+import { place, type Ring } from "./orbit-layout.ts"
+import { ribbonLevels, rosterStatus, venturesError } from "./roster.ts"
 
 /**
  * The UI's reads. The database is opened read-only and never migrated here;
@@ -67,26 +72,111 @@ export function readVenturePage(id: string): VenturePage | null {
   return { venture, config, graph, brief: null }
 }
 
-export interface ProjectsView {
+/** One venture on the roster, everything the row draws. */
+export interface RosterRow {
+  id: string
+  name: string
+  /** The venture's folders with globs expanded to what is on disk, for display. */
+  folders: string[]
+  track: boolean
+  ring: Ring
+  drift: number
+  quiet: boolean
+  days_since: number | null
+  last_ts: string | null
+  /** 26 fortnights, oldest first: raw counts and their 0..100 shades. */
+  ribbon: number[]
+  levels: number[]
+  status: string
+}
+
+export interface RosterView {
   now: string
   root: string
-  ventures: Array<VentureConfig & { last_ts: string | null; events_90d: number }>
+  rows: RosterRow[]
   unclaimed: string[]
 }
 
-export function readProjects(): ProjectsView | null {
-  const v = ventures()
-  if (!v) return null
-  const root = loadConfig().ooozzyRoot
-  const stats = new Map(withDb((db) => orbitData(db, { recentPerVenture: 0 }).ventures)?.map((x) => [x.id, x]) ?? [])
-  return {
-    now: new Date().toISOString(),
-    root,
-    ventures: v.map((x) => ({
-      ...x,
-      last_ts: stats.get(x.id)?.last_ts ?? null,
-      events_90d: stats.get(x.id)?.events_90d ?? 0,
-    })),
-    unclaimed: unclaimedRepos(root, v),
+/**
+ * ventures.yml folders as the founder would name them: `~/ooozzy/arlo*` is every
+ * folder it matches, not a pattern. A glob that matches nothing stays
+ * as written, so the row still says what the venture claims.
+ */
+function expandFolders(globs: string[]): string[] {
+  const out: string[] = []
+  for (const g of globs) {
+    if (!g.includes("*")) {
+      out.push(g)
+      continue
+    }
+    const parent = dirname(expandHome(g))
+    const match = globMatcher(g)
+    let hits: string[] = []
+    try {
+      hits = readdirSync(parent)
+        .map((name) => join(parent, name))
+        .filter((p) => match(p) && statSync(p).isDirectory())
+        .sort()
+    } catch {
+      // Parent folder missing: show the glob itself.
+    }
+    out.push(...(hits.length ? hits : [g]))
   }
+  return [...new Set(out)]
+}
+
+/**
+ * The Ventures page. Every venture in ventures.yml, tracked or not, with where
+ * it sits on the orbit and six months of ledger activity, newest activity
+ * first. A ventures.yml the founder has hand-edited into an invalid state is
+ * reported, not thrown, so the page can say what is wrong with it.
+ *
+ * `waiting` comes from the agent's brief (Task 18) and open worktrees from git;
+ * both read 0 here for now. Counting worktrees means git calls per repo on
+ * every 30 s refresh of a page listing every venture, and the brief will carry
+ * them anyway.
+ */
+export function readRoster(): RosterView | { error: string } | null {
+  if (!existsSync(venturesPath())) return null
+  let config: VentureConfig[]
+  try {
+    config = loadVentures()
+  } catch (e) {
+    return { error: venturesError(e) }
+  }
+  const now = new Date()
+  const ledger =
+    withDb((db) => ({
+      data: orbitData(db, { now, recentPerVenture: 0 }),
+      ribbons: activityRibbons(db, now),
+    })) ?? null
+  const placed = new Map(ledger ? place(ledger.data).map((p) => [p.id, p]) : [])
+  const ribbons = config.map((v) => ledger?.ribbons.get(v.id) ?? new Array<number>(26).fill(0))
+  const levels = ribbonLevels(ribbons)
+
+  const rows = config.map((v, i): RosterRow => {
+    const p = placed.get(v.id)
+    const days = p?.days_since ?? null
+    const quiet = p?.quiet ?? false
+    return {
+      id: v.id,
+      name: v.name,
+      folders: expandFolders(v.folders),
+      track: v.track,
+      ring: p?.ring ?? "drifting",
+      drift: p?.drift ?? 1,
+      quiet,
+      days_since: days,
+      last_ts: p?.last_ts ?? null,
+      ribbon: ribbons[i]!,
+      levels: levels[i]!,
+      status: rosterStatus({ track: v.track, quiet, days_since: days, waiting: 0, open_worktrees: 0 }),
+    }
+  })
+  // Sorted by activity alone, tracked or not, so flipping a switch never moves
+  // the row out from under the pointer.
+  rows.sort((a, b) => (b.last_ts ?? "").localeCompare(a.last_ts ?? "") || a.name.localeCompare(b.name))
+
+  const root = loadConfig().ooozzyRoot
+  return { now: now.toISOString(), root, rows, unclaimed: unclaimedRepos(root, config) }
 }

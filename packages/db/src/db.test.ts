@@ -89,3 +89,28 @@ describe("ventureTimeline", () => {
     expect(ventureTimeline(db, "arlo").map((e) => e.source_ref)).toEqual(["b", "a"])
   })
 })
+
+describe("activityRibbons", () => {
+  it("counts live events per fortnight, oldest first, inside six months", async () => {
+    const { activityRibbons } = await import("./orbit.ts")
+    const db = open(":memory:")
+    syncVentures(db, [
+      { id: "arlo", name: "Arlo", status: "active", folders: [] },
+      { id: "dusty", name: "Dusty", status: "active", folders: [] },
+    ])
+    const now = new Date("2026-10-27T12:00:00Z")
+    const ago = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z")
+    ingestEvents(db, [commit("a", ago(1)), commit("b", ago(15)), commit("c", ago(400))])
+    for (const e of unattributedEvents(db)) {
+      attribute(db, { event_id: e.event_id, venture_id: "arlo", confidence: 1, method: "rule:path", rule_id: null })
+    }
+    const ribbons = activityRibbons(db, now)
+    const arlo = ribbons.get("arlo")!
+    expect(arlo).toHaveLength(26)
+    expect(arlo.at(-1)).toBe(1)
+    expect(arlo.at(-2)).toBe(1)
+    expect(arlo.reduce((s, n) => s + n, 0)).toBe(2)
+    expect(ribbons.get("dusty")).toEqual(new Array(26).fill(0))
+    expect(activityRibbons(db, now, 4, 7).get("arlo")).toEqual([0, 1, 0, 1])
+  })
+})

@@ -1,0 +1,128 @@
+"use client"
+
+import Link from "next/link"
+import { useState, useTransition } from "react"
+import { setTrack, trackRepo } from "../../app/ventures/actions"
+import type { RosterRow } from "../../lib/data"
+import { folderLabel } from "../../lib/roster.ts"
+import OrbitMark from "./OrbitMark"
+import Ribbon from "./Ribbon"
+
+/**
+ * One row per venture: where it sits on the orbit, its folders, six months of
+ * activity, a status line and the tracking switch. Untracked ventures keep
+ * their row, dimmed, so turning one back on is the same switch. Turning one
+ * on, or adding a repo, runs a collect, which takes a few seconds, so the row
+ * says so while it works.
+ */
+export default function Roster({
+  rows,
+  unclaimed,
+  root,
+  now,
+}: {
+  rows: RosterRow[]
+  unclaimed: string[]
+  root: string
+  now: string
+}) {
+  const [pending, startTransition] = useTransition()
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const run = (key: string, fn: () => Promise<void>) => {
+    setBusy(key)
+    setError(null)
+    startTransition(async () => {
+      try {
+        await fn()
+      } catch (e) {
+        setError((e as Error).message)
+      } finally {
+        setBusy(null)
+      }
+    })
+  }
+
+  return (
+    <>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+
+      <ul className="r-roster">
+        {rows.map((r) => {
+          const working = busy === r.id
+          const silent = r.days_since === null || r.ring === "drifting"
+          const status = working ? (r.track ? "leaving the orbit" : "collecting") : r.status
+          return (
+            <li key={r.id} className="r-row" data-off={!r.track || undefined}>
+              <OrbitMark id={r.id} ring={r.ring} drift={r.drift} quiet={r.quiet} track={r.track} silent={silent} />
+              <div className="r-name">
+                <Link href={`/v/${r.id}`}>{r.name}</Link>
+                <small title={r.folders.join("\n")}>{folderLabel(r.folders)}</small>
+              </div>
+              <Ribbon counts={r.ribbon} levels={r.levels} now={now} />
+              <Status text={status} tone={working ? "time" : r.track && r.quiet ? "time" : undefined} />
+              <button
+                type="button"
+                className="switch"
+                role="switch"
+                aria-checked={r.track}
+                aria-label={`Track ${r.name}`}
+                disabled={pending}
+                onClick={() => run(r.id, () => setTrack(r.id, !r.track))}
+              >
+                <span />
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+
+      {unclaimed.length > 0 && (
+        <section className="r-unclaimed" aria-labelledby="r-unclaimed-label">
+          <h2 className="r-label" id="r-unclaimed-label">
+            Not in your orbit yet <span className="r-label-count">{unclaimed.length}</span>
+            <span className="r-label-note">Git repos in {root} that no venture claims</span>
+          </h2>
+          <ul className="r-roster">
+            {unclaimed.map((f) => (
+              <li key={f} className="r-row" data-off data-unclaimed>
+                <OrbitMark id={f} ring="drifting" drift={1} quiet={false} track={false} silent />
+                <div className="r-name">
+                  <span>{f}</span>
+                  <small>
+                    {root.replace(/\/+$/, "")}/{f}
+                  </small>
+                </div>
+                <span className="r-unclaimed-note">Adding it makes a venture of its own, with its history.</span>
+                <Status text={busy === f ? "collecting" : "untracked repo"} tone={busy === f ? "time" : undefined} />
+                <button type="button" className="ghost r-add" disabled={pending} onClick={() => run(f, () => trackRepo(f))}>
+                  Add
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  )
+}
+
+/** What waits on the founder is set in the time accent; the rest reads quietly. */
+function Status({ text, tone }: { text: string; tone?: "time" }) {
+  const parts = text.split(" · ")
+  return (
+    <span className="r-status" data-tone={tone}>
+      {parts.map((p, i) => (
+        <span key={i}>
+          {i > 0 && " · "}
+          {p.endsWith(" waiting") ? <b>{p}</b> : p}
+        </span>
+      ))}
+    </span>
+  )
+}
