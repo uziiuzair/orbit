@@ -120,4 +120,14 @@ describe("BriefingQueue", () => {
     await vi.advanceTimersByTimeAsync(QUIET_MS * 2)
     expect(h.calls).toEqual([["a", "manual"]])
   })
+
+  it("the default error handler survives a non-Error rejection", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const q = new BriefingQueue(() => Promise.reject(null))
+    q.enqueue("a", "manual")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(log).toHaveBeenCalledWith("[orbit] briefing for a failed:", "null")
+    expect(q.status("a")).toBe("idle")
+    log.mockRestore()
+  })
 })

@@ -44,6 +44,14 @@ export async function collectNow(): Promise<Record<string, number>> {
 
 export function startLive(): void {
   if (globalThis.__orbitLive) return
+  // Read before anything starts, so a bad config logs instead of leaving half a loop.
+  let nightly: string
+  try {
+    nightly = loadConfig().schedule.nightly
+  } catch (e) {
+    console.error("[orbit] live loop not started, config unreadable:", (e as Error).message)
+    return
+  }
   const tick = () => {
     collectNow().catch((e) => console.error("[orbit] live collect failed:", (e as Error).message))
   }
@@ -54,7 +62,7 @@ export function startLive(): void {
   // The nightly time is the daemon's own (config.schedule.nightly). Started here, in the
   // running server, never at import: `next build` does not call startLive.
   if (!globalThis.__orbitNightly) {
-    globalThis.__orbitNightly = new Cron(loadConfig().schedule.nightly, () => {
+    globalThis.__orbitNightly = new Cron(nightly, { unref: true }, () => {
       try {
         nightlyJob()
       } catch (e) {

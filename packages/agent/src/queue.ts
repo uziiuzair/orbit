@@ -22,7 +22,7 @@ export class BriefingQueue {
     private readonly run: (id: string, t: AgentTrigger) => Promise<unknown>,
     private readonly clock: () => number = Date.now,
     private readonly onError: (id: string, e: unknown) => void = (id, e) =>
-      console.error(`[orbit] briefing for ${id} failed:`, (e as Error).message ?? e),
+      console.error(`[orbit] briefing for ${id} failed:`, e instanceof Error ? e.message : String(e)),
   ) {}
 
   /** New events landed for these ventures: start, or push back, their quiet timers. */

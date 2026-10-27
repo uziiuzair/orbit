@@ -1,7 +1,7 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
-import { loadVentures } from "@orbit/attribute"
+import { loadVentures, type VentureConfig } from "@orbit/attribute"
 import { briefingQueue } from "../../../lib/briefing-queue"
 import { venturesError } from "../../../lib/roster"
 
@@ -11,13 +11,15 @@ import { venturesError } from "../../../lib/roster"
  * in the queue, one at a time, and the page shows its status.
  */
 export async function refreshBriefing(id: string): Promise<void> {
-  let ids: string[]
+  let known: VentureConfig[]
   try {
-    ids = loadVentures().map((v) => v.id)
+    known = loadVentures()
   } catch (e) {
     throw new Error(venturesError(e))
   }
-  if (!ids.includes(id)) throw new Error(`unknown venture ${id}`)
+  const venture = known.find((v) => v.id === id)
+  if (!venture) throw new Error(`unknown venture ${id}`)
+  if (!venture.track) throw new Error(`${venture.name} is not tracked; turn it on in Ventures first`)
   briefingQueue().enqueue(id, "manual")
   revalidatePath(`/v/${id}`)
 }
