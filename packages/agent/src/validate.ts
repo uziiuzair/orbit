@@ -32,6 +32,7 @@ export interface ValidationReport {
 
 // Shorter quotes ("the", "ok", "2026") turn up in almost any output, so they prove nothing.
 const MIN_QUOTE_CHARS = 8
+const HEADLINE_MAX_CHARS = 110
 
 const OBS_PREFIX = /^\s*\[obs:[^\]]*\]\s*/
 
@@ -171,6 +172,9 @@ function check(b: RawBriefing, ctx: ValidationContext, report: ValidationReport)
   // An unsupported headline goes blank rather than away: the field is required and the
   // page falls back to its own wording. The count is ours either way.
   const text = headlineSources ? tidy(b.headline.text) : ""
+  // The page sets the headline in its display face, where a long one turns into a block.
+  // It is still the model's best sentence, so it stays; the report says it ran long.
+  if (text.length > HEADLINE_MAX_CHARS) report.reasons.push(`headline: ${text.length} characters, longer than ${HEADLINE_MAX_CHARS}`)
   const hot = headlineSources ? tidy(b.headline.hot) : ""
   const headline: ValidBriefing["headline"] = {
     text,

@@ -337,6 +337,18 @@ describe("mergeWaiting", () => {
     expect(merged).toHaveLength(3)
   })
 
+  it("drops the agent's push items when git shows nothing unpushed", () => {
+    const clean = factsToWaiting([facts({ unpushed: 0, removable_worktrees: ["/w/m17-photos"] })])
+    expect(clean.some((f) => f.kind === "push")).toBe(false)
+    const merged = mergeWaiting(clean, [agent({ kind: "push", title: "Push the launch branch", context: "Two commits are only on this Mac." }), agent()], OBS)
+    expect(merged.map((m) => [m.origin, m.kind])).toEqual([["facts", "decide"], ["agent", "approve"]])
+  })
+
+  it("keeps the agent's push items while git shows unpushed commits", () => {
+    const merged = mergeWaiting(factItems, [agent({ kind: "push", title: "Push the docs site", context: "The docs site has a local tag." })], OBS)
+    expect(merged.map((m) => m.origin)).toEqual(["facts", "facts", "agent"])
+  })
+
   it("keeps an agent item naming the branch under a different kind", () => {
     const merged = mergeWaiting(factItems, [agent({ kind: "decide", title: "Decide whether feat/launch-e2e ships", context: "" })], OBS)
     expect(merged).toHaveLength(3)

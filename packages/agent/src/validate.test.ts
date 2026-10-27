@@ -168,4 +168,16 @@ describe("validateBriefing", () => {
     expect(valid.grouping_suggestions[0]?.reason).toBe("Same domain, milega.pk.")
     expect(JSON.stringify(valid)).not.toMatch(/[\u2013\u2014]/)
   })
+
+  it("keeps a headline over 110 characters but says so in the report", () => {
+    const source = { observation_id: GIT, quote: "pages from about 3 s to 1.2 s" }
+    const long = "Milega is taking its studio pages live this week after the p2-studio merge cut load times from about three seconds to 1.2."
+    expect(long.length).toBeGreaterThan(110)
+    const over = validateBriefing({ ...EMPTY, headline: { text: long, hot: "", waiting_count: 0, sources: [source] } }, ctx())
+    expect(over.valid.headline.text).toBe(long)
+    expect(over.report.dropped).toBe(0)
+    expect(over.report.reasons).toContain(`headline: ${long.length} characters, longer than 110`)
+    const short = validateBriefing({ ...EMPTY, headline: { text: "Milega's studio pages load in 1.2 s.", hot: "", waiting_count: 0, sources: [source] } }, ctx())
+    expect(short.report.reasons).toEqual([])
+  })
 })

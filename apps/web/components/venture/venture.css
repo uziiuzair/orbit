@@ -586,6 +586,9 @@
   border-top: 1px solid var(--ln);
 }
 
+/* With no traffic block the inbox is alone in the row and takes all of it. */
+.v-foot > :only-child { grid-column: 1 / -1; }
+
 .v-spark {
   display: flex;
   align-items: flex-end;

@@ -17,7 +17,7 @@ export const WaitingKind = z.enum(["decide", "approve", "push", "reply", "risk"]
 
 export const Briefing = z.strictObject({
   headline: z.strictObject({
-    text: z.string().describe("one sentence on where the venture stands"),
+    text: z.string().describe("where the venture stands: one short sentence, at most 14 words"),
     hot: z.string().describe("the phrase inside text to emphasise, copied exactly from text"),
     waiting_count: z.number().describe("ignored: code recounts waiting_on_you"),
     sources,

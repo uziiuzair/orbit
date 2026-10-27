@@ -354,14 +354,18 @@ function names(text: string, subject: string): boolean {
 /**
  * What waits on the founder: git's facts first, since code checked them, then
  * the agent's items. An agent item that repeats a facts item (same kind,
- * naming the same branch or worktree) is dropped rather than shown twice.
+ * naming the same branch or worktree) is dropped rather than shown twice. A
+ * "push" item from the agent is dropped when git shows nothing unpushed: the
+ * facts were read this page load, the brief may be hours old.
  */
 export function mergeWaiting(
   facts: WaitingItem[],
   agent: ValidBriefing["waiting_on_you"],
   obs: Map<string, ObservationRow>,
 ): WaitingItem[] {
+  const unpushed = facts.some((f) => f.kind === "push")
   const fromAgent = agent
+    .filter((a) => a.kind !== "push" || unpushed)
     .filter((a) => !facts.some((f) => f.kind === a.kind && f.subject && names(`${a.title} ${a.context}`, f.subject)))
     .map(
       (a, i): WaitingItem => ({
