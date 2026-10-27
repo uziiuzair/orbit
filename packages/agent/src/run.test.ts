@@ -252,6 +252,8 @@ describe("runBriefing", () => {
     expect(q.disallowedTools).not.toContain("mcp__claude_ai_Gmail")
     expect(q.cwd).toBe(app)
     expect(q.schema).toHaveProperty("properties.headline")
+    // Claude Code refuses a schema that names the draft 2020-12 meta-schema.
+    expect(q.schema).not.toHaveProperty("$schema")
   })
 
   it("records Gmail calls after the run, resolves their citations and saves a brief citing every observation", async () => {

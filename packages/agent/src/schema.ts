@@ -60,7 +60,10 @@ export const Briefing = z.strictObject({
 
 export type RawBriefing = z.infer<typeof Briefing>
 
-export const briefingJsonSchema: object = z.toJSONSchema(Briefing)
+// Without "$schema": Claude Code's validator refuses the draft 2020-12 URI zod writes
+// ("no schema with key or ref"), and nothing in the schema needs a newer draft.
+const { $schema: _draft, ...jsonSchema } = z.toJSONSchema(Briefing)
+export const briefingJsonSchema: object = jsonSchema
 
 export interface ValidSource {
   observation_id: string
