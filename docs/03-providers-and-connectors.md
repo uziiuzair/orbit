@@ -83,11 +83,18 @@ codex exec --json --output-schema <tmp.schema.json> \
 - Default models configurable; no default pinned in spec.
 - MCP: not applicable; connectors must be `orbit` mode.
 
+### claude-cli as the briefing agent (`packages/agent`, adapter in `packages/llm/src/claude-cli.ts`)
+
+The venture briefing is the one place a model chooses what to read (D15). It runs `claude -p` with `--output-format stream-json --verbose --tools "" --permission-mode dontAsk --json-schema ... --mcp-config <run file> --allowedTools ... --disallowedTools ...` and `--settings {"disableAllHooks":true,"autoMemoryEnabled":false}`, with `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` set so the founder's instructions and memory never reach it. The adapter reads the stream and fails the run if the init tool list holds anything outside the allowed set plus `StructuredOutput`. This is the same single adapter file that owns the `-p` envelope; nothing else parses it.
+
+Allowed tools, exactly: `mcp__orbit__exec`, `mcp__orbit__read_file`, and Gmail's `search_threads`, `get_thread`, `get_message`. Gmail's other tools (send, reply, forward, drafts, labels, trash, spam, sensitive labels) are denied by name, as is every other MCP server seen on the machine.
+
 ## Connector matrix
 
 | Service | provider-mcp (claude-cli / codex-cli) | orbit mode (API providers) | none |
 |---|---|---|---|
 | Gmail | `claude mcp add --transport http gmail <url>` or Codex equivalent; Orbit runs an **agent collector** (see below) | Orbit OAuth client, `gmail.readonly`, one refresh token per account, `history.list` deltas | |
+| Google Analytics | no | Orbit OAuth (`orbit connect ga`, `analytics.readonly`, Desktop app client), Data API `runReport`; built | |
 | Google Calendar | same pattern | Orbit OAuth, `events.list` + `syncToken` | |
 | GitHub | optional | `GITHUB_TOKEN` (fine-grained PAT), GraphQL | public repos read without auth, low limits |
 | Stripe / Paddle / Polar / Lemon Squeezy | optional for ad-hoc Q&A | restricted/read-only key in `secrets.env` | |
@@ -109,6 +116,14 @@ When a source is `provider-mcp`, Orbit cannot call the API itself, so the collec
 - Orbit ingests rows into `events` with `source = 'gmail://<account>'`, `source_ref = id`. From that point the pipeline is identical to orbit mode: the brief run later only sees ids that exist in the ledger, and the validator rejects any id the model invents.
 - Cursor: the collector is asked for `newer_than:<last_run>`; `sync_state.cursor` stores the last `ts` seen, not a historyId.
 - Known weakness: completeness depends on the connector's search tool and the model following instructions. Orbit records `rows_returned` per run and raises a `partial` status when the count hits the tool's page size, so a truncated export is visible rather than silent. Bodies are fetched only for threads the brief later marks `needs_you_today`, through a second constrained run.
+
+## Gmail in the briefing (built)
+
+Gmail is reached through Claude Code's own claude.ai connector, so Orbit holds no Google token. It is not an agent collector in the ledger: the briefing agent reads threads directly with `search_threads`, `get_thread` and `get_message`, for the window since the last successful run (14 days on the first). Connector output is an unstable surface and is parsed in one pure module, `packages/llm/src/gmail.ts`, shared by the agent and the web app. Gmail results do not pass through Orbit's server, so they carry no `[obs:]` prefix; Orbit records each result as an observation itself after the run, and a briefing cites a thread as `gmail:<thread id>`. Quotes are still verified verbatim against the recorded output, and the thread link shown to the founder is built by code from the thread id.
+
+## Google Analytics (built)
+
+An Orbit-owned OAuth collector (`packages/collectors/src/ga-auth.ts`, `ga.ts`), because Claude Code has no GA connector. `orbit connect ga` runs the installed-app flow on a loopback port with PKCE; the client id and secret come from `ORBIT_GA_CLIENT_ID` and `ORBIT_GA_CLIENT_SECRET` in `secrets.env`, the token goes to `~/.orbit/tokens/ga-<account>.json` (chmod 600). The nightly snapshot stage writes one `visitors_1d` row per day for each GA property listed in a venture's `ga_properties`, and writes the non-secret property list to `~/.orbit/ga-properties.json` so pages never call Google on render. The briefing agent is handed the fetched series; it does not call GA.
 
 ## Orbit as an MCP server
 

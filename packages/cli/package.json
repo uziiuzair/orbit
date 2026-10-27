@@ -11,6 +11,8 @@
     "@orbit/collectors": "workspace:*",
     "@orbit/daemon": "workspace:*",
     "@orbit/db": "workspace:*",
+    "@orbit/llm": "workspace:*",
+    "@orbit/proxy": "workspace:*",
     "commander": "^14.0.1"
   }
 }

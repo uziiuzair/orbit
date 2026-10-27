@@ -12,9 +12,13 @@ Founder constraint: `npm i -g` install, one binary. A Python pipeline would mean
 The server must survive terminal close. launchd KeepAlive gives restart and boot; croner inside the daemon avoids a second schedule to keep in sync. No pm2 (extra global dependency, its own daemon).
 
 ## D4 No resident agents, no heartbeats
+Amended by D15: a per-venture agent run on a trigger is allowed; a process that thinks between triggers still is not.
+
 The Paperclip lesson: cost and oversight both fail when a process thinks between runs. Orbit runs stages on a schedule and is otherwise an HTTP server.
 
 ## D5 Model phrases, code verifies
+Amended by D15: the model may choose what to read through Orbit-controlled, recorded tools; claims still have to cite what was read.
+
 Ids in, ids out; validator between model and user; tiers computed from ledger columns. The model never sets a tier, never emits a URL, never writes to the ledger.
 
 ## D6 Provider-native auth for connectors when a CLI is the provider
@@ -43,6 +47,22 @@ Founder direction (2026-10-27). `/` ports Arlo desktop's people orbit (d3-force,
 
 ## D14 The server keeps the code lane live
 Founder direction (2026-10-27): the dashboard is a live server on the founder's Mac, not a nightly snapshot. While the Next server runs it collects and attributes the git lane on boot and every 60 seconds (`apps/web/lib/live.ts`), and open pages re-read every 30 seconds and on focus. This narrows D4 rather than reversing it: no model calls and no thinking between runs, only an incremental `git log` per repo. Lanes with API cost or rate limits stay on the nightly schedule. Choosing what is tracked is done in the UI at `/ventures`, which edits `ventures.yml` with comments preserved (`track: false` keeps a venture's rules and history but stops collecting and drawing it).
+
+## D15 The model may choose what to read, through tools Orbit controls
+Founder direction (2026-10-27, venture briefing). Amends D4 and D5; spec in `docs/superpowers/specs/2026-10-27-venture-briefing-design.md`.
+
+- **D5 becomes:** the model may choose what to read, but only through tools Orbit controls, and every read is recorded as an `observation`. Claims must cite recorded reads. "Ids in, ids out" survives: the ids are now ids of recorded observations (or lane ids and Gmail thread ids code knows about) rather than of pre-selected ledger rows. The validator drops any sentence it cannot trace and marks a source `unverified` when its quote is not a verbatim substring of the recorded output.
+- **D4 becomes:** an agent runs per venture only when triggered (20 minutes of quiet after new activity, nightly when stale, weekly regardless, or Refresh and `orbit brief`), one run at a time on the machine, never continuously and never between triggers. Still not a resident process.
+- **Unchanged:** the model never writes to the ledger, never sets a trust tier, never emits a URL shown to the user (links are built by code from source references), and secrets never enter prompts.
+
+How the boundary is held, as built:
+- **Two tools only.** `exec` and `read_file`, served by `orbit agent-tools` over stdio. Every call, refused or not, is recorded before its result returns, prefixed `[obs:<id>]`.
+- **Command policy is an allowlist** (`packages/proxy`): `git` (read subcommands), `ls cat head tail wc file stat find rg grep du`, each with an option table; anything unnamed is refused. No shell, stdin closed, env stripped to a fixed set, paths contained to the venture's roots. Git runs with Orbit's own prefix flags (`-c core.fsmonitor=false`, `-c log.showSignature=false`, submodule, mailmap and ignore-revs overrides, `--ignore-submodules=all`) so nothing a repo configures executes.
+- **OS sandbox on macOS.** `sandbox-exec` with a per-run generated profile: process-exec only of the allowlisted binaries and git-core, file-read only under the roots plus system paths, no writes, no network. Both walls apply; `orbit doctor` reports whether the sandbox is available.
+- **Gmail through the founder's connector, read tools only.** `search_threads`, `get_thread`, `get_message` are allowed; every other Gmail tool and every other MCP server is denied by name. The adapter fails closed: if the run's init tool list holds anything beyond the allowed tools, the run aborts with an error naming them. Gmail results bypass Orbit's server, so briefings cite them as `gmail:<thread id>` and code repoints each to the recorded Gmail observation that holds the quote.
+- **The headless run is bare of the founder's context.** `--permission-mode dontAsk`, `--tools ""`, `--settings {"disableAllHooks":true,"autoMemoryEnabled":false}`, and `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` plus `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in the environment. `--bare` was rejected because it never reads the subscription login. `--strict-mcp-config` is not used: it would also hide the claude.ai connector Gmail needs, so the deny list and the fail-closed check do that job.
+- **Google Analytics is an Orbit-owned OAuth collector, not the model's.** Numbers are fetched by code in the nightly snapshot stage (`visitors_1d`); the model may only phrase the series it was given.
+- **Retention.** `pruneObservations` keeps every observation a venture's latest brief cites plus its last 3 runs.
 
 ## Open questions (verify at build time)
 - Claude Code `-p` structured output flag and envelope field names on the installed version.

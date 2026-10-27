@@ -25,8 +25,8 @@ program
 program
   .command("doctor")
   .description("check runtime, native module, config, secrets and database")
-  .action(() => {
-    const checks = doctor()
+  .action(async () => {
+    const checks = await doctor()
     for (const c of checks) console.log(`${c.ok ? "ok  " : "FAIL"}  ${c.name.padEnd(22)} ${c.detail}`)
     if (checks.some((c) => !c.ok)) process.exitCode = 1
   })

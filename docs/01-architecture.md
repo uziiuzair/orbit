@@ -23,6 +23,9 @@ orbit (CLI)  ── one-shot commands; talks to the daemon over http://127.0.0.1
                 otherwise opens the DB directly for read-only commands
 orbit daemon ── long-lived: Next.js server + croner scheduler + collector runner + MCP client pool
 orbit mcp    ── stdio MCP server spawned by Claude Code / Codex; opens the DB read-only
+agent run    ── per venture, on a trigger only (D15): the Next server's BriefingQueue spawns a headless
+                `claude -p` whose only tools are `orbit agent-tools` (exec, read_file behind the
+                command proxy in packages/proxy, inside sandbox-exec on macOS) and three Gmail reads
 hooks/*.mjs  ── tiny scripts invoked by coding-agent hooks; POST to the daemon, fall back to
                 appending JSONL to ~/.orbit/inbox/ if the daemon is down (drained next run)
 ```
@@ -43,7 +46,7 @@ render     DB rows (brief, timeline) + Obsidian projection + UI cache bust
 
 Every stage is a pure function of (DB, config, clock) and can be re-run with `orbit run <stage> --date YYYY-MM-DD`. Stage outputs are written to `~/.orbit/out/<date>/<stage>.json` before the DB is touched, so a failed run is inspectable.
 
-Nothing runs between pipeline executions except the HTTP server and hook ingestion. No heartbeats, no polling agents, no background LLM calls.
+Besides the pipeline, the server's live loop collects git every 60 seconds (D14) and feeds a one-at-a-time briefing queue (D15). A briefing run starts only after a venture has been quiet for 20 minutes following new activity, nightly for ventures whose briefing is stale, weekly for the rest, or on Refresh and `orbit brief`. No heartbeats, no polling agents, nothing thinking between triggers.
 
 ## Venture join key
 
@@ -54,8 +57,8 @@ Nothing runs between pipeline executions except the HTTP server and hook ingesti
 | Route | Content |
 |---|---|
 | `/` | The orbit: you at the centre, each venture placed by how recently you touched it (inner ring this week, outer ring drifting), sized by 90-day activity, a halo when momentum has gone quiet, a line between ventures worked on the same days; dossier per venture beside it. See D13 |
-| `/ventures` | Choose which ventures the orbit tracks; add git repos no venture claims (D14) |
-| `/v/[id]` | One venture: numbers, today's brief, timeline, review queue filtered to it |
+| `/ventures` | The roster: one row per venture with a 26-fortnight activity ribbon; choose what the orbit tracks, add git repos no venture claims (D14), map GA properties; "Connect Google Analytics" until `orbit connect ga` is done |
+| `/v/[id]` | One venture: the briefing (sentence, paragraph, waiting on you), the lane map computed from git, traffic from GA, inbox threads, each claim with its sources; Refresh queues a run |
 | `/brief/[date]` | Cross-venture brief for a day, with coverage line per venture |
 | `/timeline` | Global ledger, filterable by venture/type/source, FTS search |
 | `/review` | Attribution review queue (`venture_id = 'unknown'` or confidence < threshold) |
@@ -66,5 +69,7 @@ Nothing runs between pipeline executions except the HTTP server and hook ingesti
 
 - HTTP: `127.0.0.1:7331` (configurable `config.port`)
 - DB: `~/.orbit/orbit.sqlite` (+ `-wal`, `-shm`)
+- GA token: `~/.orbit/tokens/ga-<account>.json`; non-secret property list: `~/.orbit/ga-properties.json`
+- Agent runs: raw stream and MCP config in `~/.orbit/out/<date>/agent-<venture>-<run>.jsonl`, `mcp-<run>.json`
 - Hook inbox: `~/.orbit/inbox/*.jsonl` when the daemon is down
 - launchd label: `fyi.ooozzy.orbit`

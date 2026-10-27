@@ -31,7 +31,9 @@ open http://localhost:7331
 | `orbit status` | Daemon health, last run, next run, provider in use |
 | `orbit run [collect\|attribute\|snapshot\|brief\|all]` | Run a pipeline stage now, in the foreground |
 | `orbit provider use <claude-cli\|codex-cli\|anthropic\|openai>` | Pick the model provider |
-| `orbit connect <service>` | Register a connector (provider-native MCP or Orbit-owned OAuth) |
+| `orbit connect ga` | Sign in to Google Analytics (read-only) for the traffic block |
+| `orbit connect <service>` | Register a connector (provider-native MCP or Orbit-owned OAuth); only `ga` is built |
+| `orbit brief <id>` | Prepare a venture's briefing now and print the validation report (spends model usage) |
 | `orbit mcp` | Serve Orbit itself as an MCP server over stdio |
 | `orbit review` | Open the attribution review queue |
 | `orbit doctor` | Check CLIs, keys, hooks, launchd, DB integrity |
@@ -61,7 +63,7 @@ pnpm orbit start --foreground   # daemon: web server + nightly croner schedule
 pnpm test && pnpm typecheck
 ```
 
-Built so far: phase 0 scaffold (db + DDL, `init`, `doctor`, `run`, `start --foreground`), the `git` collector, the deterministic rungs of the attribution ladder, and the orbit dashboard. Not yet: launchd install, other collectors, snapshots, briefs, MCP server, hooks.
+Built so far: phase 0 scaffold (db + DDL, `init`, `doctor`, `run`, `start --foreground`), the `git` collector, the deterministic rungs of the attribution ladder, the orbit dashboard, the Ventures roster, the venture page (briefing, lane map, traffic, inbox), the briefing agent behind the command proxy with its sandbox, Gmail reads through the Claude Code connector, and the Google Analytics collector. Not yet: launchd install, other collectors, the cross-venture daily brief and timeline narration, the Orbit MCP server, hooks.
 
 ## Specs
 
