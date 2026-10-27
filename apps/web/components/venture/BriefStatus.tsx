@@ -1,0 +1,160 @@
+"use client"
+
+import { useRouter } from "next/navigation"
+import { useEffect, useRef, useState, useTransition } from "react"
+import { queueStatus, refreshBriefing } from "../../app/v/[id]/actions"
+import { noDash } from "../../lib/venture-view"
+
+type Status = "idle" | "queued" | "running"
+
+const POLL_MS = 4000
+const TICK_MS = 30_000
+const REASON_MAX = 140
+
+/** "just now", "6 min ago", "3 h ago", "2 days ago": how old the briefing is. */
+export function sinceText(fromIso: string, nowMs: number): string {
+  const min = Math.max(0, Math.round((nowMs - Date.parse(fromIso)) / 60_000))
+  if (min < 1) return "just now"
+  if (min < 60) return `${min} min ago`
+  const h = Math.round(min / 60)
+  if (h < 36) return `${h} h ago`
+  const d = Math.round(h / 24)
+  return `${d} ${d === 1 ? "day" : "days"} ago`
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+/**
+ * How fresh the briefing is and what the agent is doing about it, beside the
+ * breadcrumb: when it was read and from how many reads, whether git has moved
+ * since, a failed last refresh, and the Refresh control. While a run is
+ * queued or running it polls the queue, and reloads the page the moment the
+ * run finishes, so the new briefing appears without a click.
+ */
+export default function BriefStatus({
+  id,
+  tracked,
+  now,
+  briefAt,
+  reads,
+  dropped,
+  newEvents,
+  failed,
+  runningSince,
+  initial,
+}: {
+  id: string
+  tracked: boolean
+  /** The server's clock at render, so the first paint matches on both sides. */
+  now: string
+  briefAt: string | null
+  reads: number
+  dropped: number
+  newEvents: number
+  failed: { at: string; error: string } | null
+  runningSince: string | null
+  initial: Status
+}) {
+  const router = useRouter()
+  const [status, setStatus] = useState<Status>(initial)
+  const [clock, setClock] = useState(() => Date.parse(now))
+  const [error, setError] = useState<string | null>(null)
+  const [pending, startTransition] = useTransition()
+  const wasBusy = useRef(initial !== "idle")
+
+  useEffect(() => setStatus(initial), [initial])
+
+  useEffect(() => {
+    setClock(Date.now())
+    const t = setInterval(() => setClock(Date.now()), TICK_MS)
+    return () => clearInterval(t)
+  }, [])
+
+  useEffect(() => {
+    if (status === "idle") {
+      if (wasBusy.current) {
+        wasBusy.current = false
+        router.refresh()
+      }
+      return
+    }
+    wasBusy.current = true
+    let live = true
+    const t = setInterval(async () => {
+      try {
+        const next = await queueStatus(id)
+        if (live) setStatus(next)
+      } catch {
+        // A missed poll is retried on the next tick.
+      }
+    }, POLL_MS)
+    return () => {
+      live = false
+      clearInterval(t)
+    }
+  }, [status, id, router])
+
+  const refresh = () => {
+    setError(null)
+    startTransition(async () => {
+      try {
+        await refreshBriefing(id)
+        setStatus("queued")
+      } catch (e) {
+        setError((e as Error).message)
+      }
+    })
+  }
+
+  const busy = status !== "idle"
+  const reason = failed ? noDash(failed.error.replace(/\s+/g, " ").trim()) : ""
+  const shortReason = reason.length > REASON_MAX ? reason.slice(0, REASON_MAX - 1).trimEnd() + "…" : reason
+
+  return (
+    <div className="v-status" role="status" aria-live="polite">
+      {busy ? (
+        <span className="v-status-line" data-tone="time">
+          <i className="v-status-dot" data-busy aria-hidden />
+          Preparing your briefing
+          {status === "running" && runningSince ? `, started ${sinceText(runningSince, clock)}` : status === "queued" ? ", waiting its turn" : ""}
+        </span>
+      ) : briefAt ? (
+        <span className="v-status-line">
+          <i className="v-status-dot" aria-hidden />
+          Read {sinceText(briefAt, clock)}
+        </span>
+      ) : (
+        <span className="v-status-line">No briefing yet</span>
+      )}
+      {briefAt && (
+        <span className="v-status-meta tabular">
+          Based on {plural(reads, "read", "reads")}, {dropped === 0 ? "nothing dropped" : `${plural(dropped, "sentence", "sentences")} dropped`}
+        </span>
+      )}
+      {briefAt && newEvents > 0 && !busy && (
+        <span className="v-status-meta tabular" data-tone="time">
+          New activity since: {plural(newEvents, "event", "events")}
+        </span>
+      )}
+      {failed && !busy && (
+        <span className="v-status-meta" data-tone="time" title={reason}>
+          Last refresh failed: {shortReason}
+        </span>
+      )}
+      {error && (
+        <span className="v-status-meta" data-tone="time" role="alert">
+          {error}
+        </span>
+      )}
+      <button
+        type="button"
+        className="ghost v-refresh"
+        onClick={refresh}
+        disabled={busy || pending || !tracked}
+        title={tracked ? "Prepare a fresh briefing now" : "Track this venture on the Ventures page to prepare briefings"}
+      >
+        {pending ? "Asking" : "Refresh"}
+      </button>
+    </div>
+  )
+}

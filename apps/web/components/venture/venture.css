@@ -14,8 +14,18 @@
 
 /* --- header ---------------------------------------------------------------- */
 
+/* Breadcrumb left, the briefing's freshness and Refresh right, across the page. */
+.v-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 28px;
+  margin: 0 0 16px;
+}
+
 .v-crumb {
-  margin: 0 0 14px;
+  margin: 0;
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.16em;
@@ -52,6 +62,69 @@
 .v-lede em { font-style: normal; color: var(--a); }
 .v-lede em[data-tone="time"] { color: var(--a-time); }
 
+/* The marker keeps its own small mono size inside the display sentence. */
+/* Its own small size and a nudge up, rather than vertical-align, so it never
+   opens the display line's leading. */
+.v-lede .v-src { position: relative; top: -0.5em; font-size: 10.5px; line-height: 1; }
+
+/* --- brief status ---------------------------------------------------------- */
+
+.v-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 4px 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--tx-3);
+}
+
+.v-status-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  color: var(--tx-2);
+}
+
+.v-status [data-tone="time"] { color: var(--a-time); }
+
+.v-status-meta { max-width: 52ch; }
+
+.v-status-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--a-settled);
+}
+
+.v-status-dot[data-busy] {
+  background: var(--a-time);
+  animation: v-pulse 1.6s ease-in-out infinite;
+}
+
+.v-refresh {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+/* --- the briefing's paragraph ---------------------------------------------- */
+
+/* Running prose, so it keeps a reading measure while the page runs wide. */
+.v-brief {
+  max-width: 68ch;
+  margin: -14px 0 36px;
+  font-size: 17px;
+  line-height: 1.62;
+  color: var(--tx-2);
+  text-wrap: pretty;
+  animation: v-rise 0.6s cubic-bezier(.2, .7, .2, 1) 0.08s both;
+}
+
+.v-brief .v-src { vertical-align: 0.12em; margin-right: 2px; }
+
 /* Stands where the briefing's paragraph will go, so the page does not jump
    when the briefing arrives. */
 .v-preparing {
@@ -73,6 +146,9 @@
   background: var(--a-time);
   animation: v-pulse 2.4s ease-in-out infinite;
 }
+
+/* Nothing is running: the slot holds still. */
+.v-preparing-dot[data-still] { background: var(--tx-3); animation: none; }
 
 /* --- sections -------------------------------------------------------------- */
 
@@ -129,7 +205,15 @@
   gap: 10px;
   padding: 13px 0;
   border-bottom: 1px solid var(--ln);
+  animation: v-rise 0.5s cubic-bezier(.2, .7, .2, 1) both;
 }
+
+/* The list settles in one item after another, so it reads as a list of things, not a block. */
+.v-wait li:nth-child(2) { animation-delay: 40ms; }
+.v-wait li:nth-child(3) { animation-delay: 80ms; }
+.v-wait li:nth-child(4) { animation-delay: 120ms; }
+.v-wait li:nth-child(5) { animation-delay: 160ms; }
+.v-wait li:nth-child(n + 6) { animation-delay: 200ms; }
 
 .v-wait-dot {
   width: 9px;
@@ -227,7 +311,8 @@
   border-radius: 12px;
   background: var(--bg);
   border: 1px solid color-mix(in srgb, var(--tx) 20%, transparent);
-  box-shadow: 0 16px 34px -16px rgb(0 0 0 / 0.45);
+  /* The Dayline shade: violet-tinted ink, weighed by the ground's --shade-a. */
+  box-shadow: 0 16px 34px -16px hsl(var(--shade) / calc(0.45 * var(--shade-a)));
   font-size: 12.5px;
   line-height: 1.45;
   white-space: normal;
@@ -255,6 +340,20 @@
 }
 
 .v-src-item { display: flex; flex-direction: column; gap: 2px; }
+
+.v-src-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+
+/* The quote was not found in what was read: kept, but said so. */
+.v-src-unverified {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--a-time);
+  border: 1px solid color-mix(in srgb, var(--a-time) 45%, transparent);
+  border-radius: 99px;
+  padding: 0 6px;
+}
 
 .v-src-label,
 .v-src-item a {
@@ -309,6 +408,15 @@
 
 .v-t-strong[data-time] { fill: var(--a-time); }
 
+/* The branch, after what the lane was: secondary, in small mono. */
+.v-t-branch {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  fill: var(--tx-3);
+}
+
 .v-t-note {
   font-family: var(--font-body);
   font-size: 12px;
@@ -338,7 +446,7 @@
   stroke: var(--lane);
   stroke-width: 2;
   stroke-linecap: round;
-  transition: stroke-width 0.18s, opacity 0.18s, filter 0.18s;
+  transition: stroke-width 0.18s, opacity 0.18s;
   animation: v-draw 0.9s cubic-bezier(.3, .7, .2, 1) both;
   animation-delay: calc(var(--i, 0) * 45ms);
 }
@@ -356,10 +464,8 @@
 .v-lane[data-hover] .v-lane-line,
 .v-lane:focus-visible .v-lane-line { stroke-width: 3; }
 
-.v-lane[data-selected] .v-lane-line {
-  stroke-width: 3;
-  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--lane) 60%, transparent));
-}
+/* Selection is weight, not glow (Dayline: no glow shadows). */
+.v-lane[data-selected] .v-lane-line { stroke-width: 3.5; }
 
 .v-lane[data-selected] .v-lane-end { stroke-width: 2.5; }
 
@@ -439,6 +545,11 @@
   to { opacity: 1; }
 }
 
+@keyframes v-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
 @keyframes v-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
@@ -452,7 +563,11 @@
 @media (prefers-reduced-motion: reduce) {
   .v-lane-line,
   .v-now-glow,
-  .v-preparing-dot { animation: none; }
+  .v-preparing-dot,
+  .v-status-dot,
+  .v-brief,
+  .v-wait li,
+  .v-threads li { animation: none; }
 }
 
 @media (max-width: 760px) {
@@ -504,4 +619,57 @@
 
 @media (max-width: 760px) {
   .v-foot { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+}
+
+/* --- inbox ----------------------------------------------------------------- */
+
+.v-threads {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.v-threads li {
+  padding: 10px 0 11px;
+  border-bottom: 1px solid var(--ln);
+  animation: v-rise 0.5s cubic-bezier(.2, .7, .2, 1) both;
+}
+
+.v-threads li:nth-child(2) { animation-delay: 40ms; }
+.v-threads li:nth-child(n + 3) { animation-delay: 80ms; }
+
+.v-thread-subject {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--tx);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  transition: color 0.18s;
+}
+
+a.v-thread-subject:hover { color: var(--a); }
+
+.v-thread-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-top: 1px;
+  font-size: 12px;
+  color: var(--tx-3);
+}
+
+.v-thread-meta > * + *::before { content: "· "; color: var(--tx-3); }
+.v-thread-meta em { font-style: normal; font-weight: 600; color: var(--a-time); }
+.v-thread-from { overflow-wrap: anywhere; }
+
+.v-thread-why {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--tx-2);
+}
+
+@media (max-width: 760px) {
+  .v-status { justify-content: flex-start; }
 }

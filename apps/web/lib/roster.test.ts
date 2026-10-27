@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { folderLabel, ribbonLevels, rosterStatus } from "./roster.ts"
+import { folderLabel, openWorktrees, ribbonLevels, rosterStatus } from "./roster.ts"
 
 const base = { track: true, quiet: false, days_since: 2, waiting: 0, open_worktrees: 0 }
 
@@ -83,5 +83,17 @@ describe("invalid ventures.yml", () => {
     const { setTrack } = await import("../app/ventures/actions.ts")
     await expect(setTrack("arlo", false)).rejects.toThrow(/ventures\.yml has an error/)
     expect(readFileSync(join(home, "ventures.yml"), "utf8")).toBe(bad)
+  })
+})
+
+describe("openWorktrees", () => {
+  it("counts worktrees with unmerged work, once each", () => {
+    const lanes = [
+      { worktree: "/w/a", state: "open" },
+      { worktree: "/w/b", state: "idle" },
+      { worktree: "/w/c", state: "merged" },
+      { worktree: null, state: "open" },
+    ]
+    expect(openWorktrees({ lanes })).toBe(2)
   })
 })

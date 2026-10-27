@@ -1,19 +1,27 @@
-import { basename } from "node:path"
+import type { ValidBriefing, ValidSource } from "@orbit/agent"
 import type { Lane, LaneGraph, LaneState, RepoFacts } from "@orbit/collectors"
+import type { ObservationRow } from "@orbit/db"
 import { age, daysSince } from "./orbit-layout.ts"
 
 /**
  * The venture page's words when there is no briefing to supply them. Pure and
  * code-only: every phrase here is read straight off git facts, so it can be
  * shown before the agent has run and can never claim more than git knows.
- * The agent's briefing (Task 18) replaces the sentence and adds to Waiting;
- * these stay as the floor beneath it.
+ * The agent's briefing replaces the sentence and adds to Waiting; these stay
+ * as the floor beneath it. The briefing's own words pass through here too, so
+ * that every link and label beside them is built by code from what was
+ * recorded, never from what the model wrote.
  */
 
 export interface SourceRef {
+  /** Where it came from, in full: a path:line, a command, an email subject. */
   label: string
+  /** The short form printed on the marker; the label when absent. */
+  mark?: string
   href: string | null
   quote: string | null
+  /** False when the validator did not find the quote in the recorded output. */
+  verified?: boolean
 }
 
 export interface WaitingItem {
@@ -23,6 +31,8 @@ export interface WaitingItem {
   kind: "decide" | "approve" | "push" | "reply" | "risk"
   sources: SourceRef[]
   origin: "facts" | "agent"
+  /** The branch or worktree a facts item is about, so the agent's copy of it can be told apart. */
+  subject?: string
 }
 
 export interface Sentence {
@@ -35,9 +45,14 @@ export interface Sentence {
 export interface LaneStoryData {
   lane_id: string
   state: LaneState
-  /** The branch's last path segment, the lane's name on the map. */
+  /** The branch's last path segment, shown beside the label in small mono. */
   short: string
-  /** A plain-language line for the map, or null when git has none. */
+  /**
+   * What the lane was, the map's primary label: the briefing's headline, else
+   * the descriptive part of the merge subject, else the branch name.
+   */
+  label: string
+  /** A plain-language line for the lane, or null when neither git nor the briefing has one. */
   headline: string | null
   title: string
   body: string
@@ -50,7 +65,8 @@ const DAY_MS = 86_400_000
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-const folderName = (path: string) => basename(path) || path
+// Not node:path: the status line imports noDash from here into the browser.
+const folderName = (path: string) => path.replace(/\/+$/, "").split("/").at(-1) || path
 
 /** Whole days the lane map covers, rounded, never zero. */
 export function windowDays(graph: LaneGraph): number {
@@ -77,6 +93,7 @@ export function factsToWaiting(facts: RepoFacts[]): WaitingItem[] {
         kind: "push",
         sources: [gitSource(f, `${f.trunk} has no upstream branch`)],
         origin: "facts",
+        subject: f.trunk,
       })
     } else if (f.unpushed > 0) {
       push.push({
@@ -86,6 +103,7 @@ export function factsToWaiting(facts: RepoFacts[]): WaitingItem[] {
         kind: "push",
         sources: [gitSource(f, `${f.trunk} is ${plural(f.unpushed, "commit", "commits")} ahead of its upstream`)],
         origin: "facts",
+        subject: f.trunk,
       })
     }
     for (const d of f.dirty) {
@@ -97,6 +115,7 @@ export function factsToWaiting(facts: RepoFacts[]): WaitingItem[] {
         kind: "risk",
         sources: [gitSource(f, d.worktree)],
         origin: "facts",
+        subject: where,
       })
     }
     for (const w of f.removable_worktrees) {
@@ -107,6 +126,7 @@ export function factsToWaiting(facts: RepoFacts[]): WaitingItem[] {
         kind: "decide",
         sources: [gitSource(f, w)],
         origin: "facts",
+        subject: folderName(w),
       })
     }
   }
@@ -116,6 +136,11 @@ export function factsToWaiting(facts: RepoFacts[]): WaitingItem[] {
 }
 
 export function fallbackSentence(name: string, graph: LaneGraph, waiting: WaitingItem[]): Sentence {
+  // No repo means no lanes and no window: "nothing has moved" would be a claim
+  // git cannot make. Say what the briefing has to go on instead.
+  if (graph.facts.length === 0) {
+    return { before: `${name} has `, hot: "no git repository", after: " to read, so its briefing relies on docs and email." }
+  }
   if (waiting.length > 0) {
     return { before: `${name} has `, hot: `${plural(waiting.length, "thing", "things")} waiting on you`, after: "." }
   }
@@ -144,21 +169,19 @@ function headlineOf(subject: string | null): string | null {
   return colon === -1 ? null : s.slice(colon + 2).trim() || null
 }
 
-const HEADLINE_MAX = 64
+const LABEL_MAX = 48
 
 /**
  * Merge subjects run long ("master page caching (s-maxage=600 ...), sitemap
- * index rules, ..."). The map and the story title take the first clause; the
- * story body keeps the whole subject.
+ * index rules, ..."). The map and the story title take what comes before the
+ * first bracket, at most 48 characters; the story body keeps the whole subject.
  */
-function firstClause(text: string): string {
-  if (text.length <= HEADLINE_MAX) return text
-  const breaks = [", ", "; ", " (", ": ", " - "]
-    .map((b) => text.indexOf(b, 16))
-    .filter((i) => i !== -1 && i <= HEADLINE_MAX)
-  if (breaks.length > 0) return text.slice(0, Math.min(...breaks))
-  const space = text.lastIndexOf(" ", HEADLINE_MAX)
-  return text.slice(0, space > 16 ? space : HEADLINE_MAX) + "\u2026"
+function shortLabel(text: string): string {
+  const bracket = text.indexOf("(")
+  const cut = (bracket > 0 ? text.slice(0, bracket) : text).trim()
+  if (cut.length <= LABEL_MAX) return cut
+  const space = cut.lastIndexOf(" ", LABEL_MAX)
+  return cut.slice(0, space > 16 ? space : LABEL_MAX).trimEnd() + "\u2026"
 }
 
 const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
@@ -186,7 +209,7 @@ export function laneStory(lane: Lane, facts: RepoFacts[], now: Date): LaneStoryD
   const trunk = facts.find((f) => f.repo === lane.repo)?.trunk ?? "trunk"
   const short = lane.branch.split("/").filter(Boolean).at(-1) ?? lane.branch
   const fullHeadline = headlineOf(lane.merge_subject)
-  const headline = fullHeadline ? firstClause(fullHeadline) : null
+  const headline = fullHeadline ? shortLabel(fullHeadline) || null : null
   const ago = (ts: string) => age(daysSince(ts, now))
   const note = laneNote(lane, facts)
   const where = lane.worktree ? ` Its worktree is ${folderName(lane.worktree)}.` : ""
@@ -211,5 +234,248 @@ export function laneStory(lane: Lane, facts: RepoFacts[], now: Date): LaneStoryD
       ? { label: `merge ${lane.branch}`, href: null, quote: lane.merge_subject }
       : { label: `git · ${lane.branch}`, href: null, quote: `${plural(lane.ahead, "commit", "commits")} ahead of ${trunk}` },
   ]
-  return { lane_id: lane.id, state: lane.state, short, headline, title, body, note, sources }
+  return { lane_id: lane.id, state: lane.state, short, label: headline ?? short, headline, title, body, note, sources }
+}
+
+// --- the briefing ------------------------------------------------------------
+
+/** UI copy carries no em-dashes, and quotes are shown as copy: a spaced dash reads as a comma. */
+export function noDash(text: string): string {
+  return text.replace(/ [\u2014\u2013] /g, ", ").replace(/\s*\u2014\s*/g, ": ")
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v)
+const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
+
+// Gmail thread ids are hex; anything else is not put into a URL at all.
+const THREAD_ID = /^[0-9a-f]{6,32}$/i
+
+export const gmailThreadUrl = (threadId: string): string | null =>
+  THREAD_ID.test(threadId) ? `https://mail.google.com/mail/u/0/#all/${threadId}` : null
+
+interface ThreadSummary {
+  id: string
+  subject: string | null
+  from: string | null
+  last_at: string | null
+  /** The last message carries Gmail's SENT label: the founder had the last word. */
+  last_sent: boolean
+}
+
+function messageSummary(m: Record<string, unknown>) {
+  const labels = Array.isArray(m.labelIds) ? m.labelIds.filter((x): x is string => typeof x === "string") : []
+  return { subject: str(m.subject), from: str(m.sender) ?? str(m.from), date: str(m.date), sent: labels.includes("SENT") }
+}
+
+/**
+ * The threads a recorded Gmail read returned, read from the connector's JSON
+ * (verified against real get_thread and search_threads output on 2026-10-27).
+ * Only the output counts, never the call's input: the model chose the input,
+ * and a get_thread on an id it invented must not make a thread look real.
+ * Output that does not parse, or carries an error, returns nothing.
+ */
+export function gmailThreads(o: Pick<ObservationRow, "tool" | "output">): ThreadSummary[] {
+  if (!o.tool.startsWith("gmail.")) return []
+  const out = parseJson(o.output)
+  if (!isRecord(out) || "error" in out) return []
+  const summarise = (t: Record<string, unknown>): ThreadSummary | null => {
+    const id = str(t.id) ?? str(t.threadId)
+    if (!id) return null
+    const messages = (Array.isArray(t.messages) ? t.messages : []).filter(isRecord).map(messageSummary)
+    const first = messages[0]
+    const last = messages.at(-1)
+    return {
+      id,
+      subject: messages.find((m) => m.subject)?.subject ?? null,
+      from: first?.from ?? null,
+      last_at: [...messages].reverse().find((m) => m.date)?.date ?? null,
+      last_sent: last?.sent ?? false,
+    }
+  }
+  const list = o.tool === "gmail.search" ? (Array.isArray(out.threads) ? out.threads : []) : [out]
+  return list.filter(isRecord).map(summarise).filter((t): t is ThreadSummary => t !== null)
+}
+
+function inputOf(o: ObservationRow): Record<string, unknown> {
+  const v = parseJson(o.input)
+  return isRecord(v) ? v : {}
+}
+
+/** The line of a numbered read_file output where the quote starts, or null. */
+function lineOf(output: string, quote: string): number | null {
+  const probe = quote.replace(/\s+/g, " ").trim().slice(0, 40)
+  if (probe.length < 4) return null
+  for (const raw of output.split("\n")) {
+    const m = /^\s*(\d+)\t(.*)$/.exec(raw)
+    if (m && m[2]!.replace(/\s+/g, " ").includes(probe)) return Number(m[1])
+  }
+  return null
+}
+
+const clipMark = (s: string, max = 36) => (s.length <= max ? s : s.slice(0, max - 1).trimEnd() + "…")
+
+/**
+ * A command named the way a person would: "git log", or the program and the
+ * file it read ("grep · 039-launch-e2e.md"). Patterns and flags stay in the
+ * full label.
+ */
+function commandMark(argv: string[]): string | null {
+  const [program, sub] = argv
+  if (!program) return null
+  if (program === "git") return sub ? `git ${sub}` : "git"
+  const file = [...argv.slice(1)].reverse().find((a) => !a.startsWith("-") && /[/.]\w/.test(a))
+  return file ? `${program} · ${clipMark(folderName(file), 30)}` : program
+}
+
+const TOOL_LABEL: Record<string, string> = {
+  lanes: "git · lane map",
+  facts: "git · repo facts",
+  "ga.series": "Google Analytics",
+  "gmail.search": "Gmail search",
+}
+
+/**
+ * A briefing's sources as the page shows them. Every label and link is made
+ * from the recorded observation (its tool, its input, its output); the
+ * model's quote is shown as a quote, never parsed for a URL. A Gmail link
+ * names only a thread id the recorded output returned.
+ */
+export function sourceRefs(sources: ValidSource[], obs: Map<string, ObservationRow>): SourceRef[] {
+  return sources.map((s): SourceRef => {
+    const quote = s.quote ? noDash(s.quote) : null
+    const o = obs.get(s.observation_id)
+    const ref = (label: string, mark?: string, href: string | null = null): SourceRef => ({
+      label,
+      ...(mark && mark !== label ? { mark } : {}),
+      href,
+      quote,
+      verified: s.verified,
+    })
+    if (!o) return ref("a read no longer kept")
+    if (o.tool === "read_file") {
+      const path = str(inputOf(o).path) ?? "file"
+      const line = s.quote ? lineOf(o.output, s.quote) : null
+      const at = line === null ? "" : `:${line}`
+      return ref(`${path}${at}`, `${folderName(path)}${at}`)
+    }
+    if (o.tool === "exec") {
+      const argv = inputOf(o).argv
+      const args = Array.isArray(argv) ? argv.filter((a): a is string => typeof a === "string") : []
+      const cmd = args.join(" ") || "command"
+      return ref(cmd, commandMark(args) ?? clipMark(cmd))
+    }
+    if (o.tool === "gmail.thread" || o.tool === "gmail.message") {
+      const t = gmailThreads({ tool: "gmail.thread", output: o.output })[0]
+      const subject = t?.subject ? noDash(t.subject) : null
+      return ref(subject ? `email · ${subject}` : "email thread", subject ? `email · ${clipMark(subject, 28)}` : undefined, t ? gmailThreadUrl(t.id) : null)
+    }
+    return ref(TOOL_LABEL[o.tool] ?? o.tool)
+  })
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+/** Whether `text` names `subject` as a whole token (a branch, a worktree folder). */
+function names(text: string, subject: string): boolean {
+  return new RegExp(`(^|[^\\w/.-])${escapeRe(subject)}($|[^\\w/-])`, "i").test(text)
+}
+
+/**
+ * What waits on the founder: git's facts first, since code checked them, then
+ * the agent's items. An agent item that repeats a facts item (same kind,
+ * naming the same branch or worktree) is dropped rather than shown twice.
+ */
+export function mergeWaiting(
+  facts: WaitingItem[],
+  agent: ValidBriefing["waiting_on_you"],
+  obs: Map<string, ObservationRow>,
+): WaitingItem[] {
+  const fromAgent = agent
+    .filter((a) => !facts.some((f) => f.kind === a.kind && f.subject && names(`${a.title} ${a.context}`, f.subject)))
+    .map(
+      (a, i): WaitingItem => ({
+        key: `agent:${i}:${a.title}`,
+        title: a.title,
+        context: a.context,
+        kind: a.kind,
+        sources: sourceRefs(a.sources, obs),
+        origin: "agent",
+      }),
+    )
+  return [...facts, ...fromAgent]
+}
+
+/** A lane in the agent's words, keeping git's note when the agent has no waiting line. */
+export function briefLaneStory(
+  base: LaneStoryData,
+  agent: ValidBriefing["lanes"][number],
+  obs: Map<string, ObservationRow>,
+): LaneStoryData {
+  const headline = agent.headline.trim() || base.headline
+  return {
+    ...base,
+    label: headline ?? base.label,
+    headline,
+    title: headline ? capitalise(headline) : base.title,
+    body: agent.story.trim() || base.body,
+    note: agent.waiting?.trim() || base.note,
+    sources: agent.sources.length > 0 ? sourceRefs(agent.sources, obs) : base.sources,
+  }
+}
+
+export interface InboxItem {
+  thread_id: string
+  /** Null when no recorded read returned this thread. */
+  subject: string | null
+  from: string | null
+  age: string | null
+  /** Days since the last message when someone other than the founder had the last word. */
+  unanswered_days: number | null
+  why: string
+  href: string | null
+  sources: SourceRef[]
+}
+
+// Mail no one can answer is never "unanswered".
+const NO_REPLY = /\b(no-?reply|do-?not-?reply|notifications?|mailer-daemon)\b/i
+
+/** "Chaaye Khana <hello@chaaye.pk>" reads as its name; a bare address stays an address. */
+function senderName(from: string): string {
+  const m = /^\s*"?([^"<]+?)"?\s*<[^>]+>\s*$/.exec(from)
+  return m ? m[1]!.trim() : from.replace(/^<|>$/g, "")
+}
+
+/**
+ * The briefing's inbox, with subject, sender and age read from the recorded
+ * Gmail output (a full thread read preferred over a search listing) and the
+ * link built from the recorded thread id.
+ */
+export function inboxItems(inbox: ValidBriefing["inbox"], obs: Map<string, ObservationRow>, now: Date): InboxItem[] {
+  const threads = new Map<string, ThreadSummary>()
+  const rows = [...obs.values()].sort((a, b) => Number(a.tool === "gmail.thread") - Number(b.tool === "gmail.thread"))
+  // Search listings first, so a full thread read (which has dates) overwrites them.
+  for (const o of rows) for (const t of gmailThreads(o)) threads.set(t.id, { ...threads.get(t.id), ...t })
+  return inbox.map((item): InboxItem => {
+    const t = threads.get(item.thread_id)
+    const days = t?.last_at ? daysSince(t.last_at, now) : null
+    const noReply = !t?.from || NO_REPLY.test(t.from)
+    return {
+      thread_id: item.thread_id,
+      subject: t?.subject ? noDash(t.subject) : null,
+      from: t?.from ? senderName(t.from) : null,
+      age: days === null ? null : age(days),
+      unanswered_days: t && days !== null && !t.last_sent && !noReply && days >= 1 ? Math.floor(days) : null,
+      why: item.why,
+      href: t ? gmailThreadUrl(t.id) : null,
+      sources: sourceRefs(item.sources, obs),
+    }
+  })
 }

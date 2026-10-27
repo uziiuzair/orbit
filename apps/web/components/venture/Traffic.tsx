@@ -1,15 +1,27 @@
 import type { Traffic as TrafficData } from "../../lib/data"
 import { trafficSentence } from "../../lib/ga-match"
+import type { SourceRef } from "../../lib/venture-view"
+import Source from "./Source"
 
 /**
  * The venture's traffic: one sentence and the last 14 days as bars, the
  * newest day lit. Read from the GA snapshots, so it is as fresh as the last
- * snapshot run. Code writes the sentence until the agent phrases it.
+ * snapshot run. Code writes the sentence until the agent phrases it; the
+ * agent's sentence cites the series it was handed, and the bars are always
+ * code's numbers.
  */
-export default function Traffic({ label, traffic }: { label: string; traffic: TrafficData }) {
+export default function Traffic({
+  label,
+  traffic,
+  agent,
+}: {
+  label: string
+  traffic: TrafficData
+  agent?: { text: string; sources: SourceRef[] } | null
+}) {
   const { days, comparison } = traffic
   const max = Math.max(1, ...days.map((d) => d.users))
-  const sentence = trafficSentence(comparison)
+  const sentence = agent?.text || trafficSentence(comparison)
   const tone = comparison.change_pct === null ? undefined : comparison.change_pct > 0 ? "up" : "down"
 
   return (
@@ -47,6 +59,7 @@ export default function Traffic({ label, traffic }: { label: string; traffic: Tr
                 part
               )
             )}
+            {agent && <Source sources={agent.sources} />}
           </p>
         </>
       )}

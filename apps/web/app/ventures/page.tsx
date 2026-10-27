@@ -1,7 +1,9 @@
 import GaMapping from "../../components/ventures/GaMapping"
+import GroupingSuggestion from "../../components/ventures/GroupingSuggestion"
 import Roster from "../../components/ventures/Roster"
 import VenturesError from "../../components/ventures/VenturesError"
 import { readRoster } from "../../lib/data"
+import "../../components/venture/venture.css"
 import "../../components/ventures/roster.css"
 
 export const dynamic = "force-dynamic"
@@ -42,6 +44,7 @@ export default function VenturesPage() {
         being read.
       </p>
       <Roster rows={view.rows} unclaimed={view.unclaimed} root={view.root} now={view.now} />
+      {view.grouping && <GroupingSuggestion grouping={view.grouping} />}
       <GaMapping rows={view.ga} ventures={view.rows.map((r) => ({ id: r.id, name: r.name }))} />
     </div>
   )

@@ -1,12 +1,15 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
+import type { ValidBriefing, ValidationReport } from "@orbit/agent"
 import {
   activityRibbons,
   dbPath,
   expandHome,
+  latestBrief,
   openReadonly,
   orbitHome,
   orbitData,
+  type ObservationRow,
   type OrbitData,
   type OrbitVenture,
 } from "@orbit/db"
@@ -22,8 +25,9 @@ import {
 import { globMatcher, loadVentures, unclaimedRepos, venturesPath, type VentureConfig } from "@orbit/attribute"
 import { loadConfig } from "@orbit/daemon/config"
 import { suggestGaMapping } from "./ga-match.ts"
+import { factsToWaiting, mergeWaiting, sourceRefs, type SourceRef } from "./venture-view.ts"
 import { place, type Ring } from "./orbit-layout.ts"
-import { ribbonLevels, rosterStatus, venturesError } from "./roster.ts"
+import { openWorktrees, ribbonLevels, rosterStatus, venturesError } from "./roster.ts"
 
 /**
  * The UI's reads. The database is opened read-only and never migrated here;
@@ -86,8 +90,119 @@ export interface VenturePage {
   graph: LaneGraph
   /** Null when the venture has no Google Analytics property mapped. */
   traffic: Traffic | null
-  /** The agent's briefing; always null until the agent exists (Task 18). */
-  brief: null
+  /** The agent's latest briefing, null until one has been prepared. */
+  brief: Brief | null
+  /** What the briefing runs are doing, for the status line. */
+  runs: BriefRuns
+}
+
+/** A validated briefing as stored, with the recorded reads it cites. */
+export interface Brief {
+  created_at: string
+  valid: ValidBriefing
+  report: ValidationReport
+  /** Every observation the run recorded and kept, by id: what sources resolve against. */
+  observations: Map<string, ObservationRow>
+  reads: number
+}
+
+export interface BriefRuns {
+  /** Start of the venture's run still marked running, if any. */
+  running_since: string | null
+  /** The newest run, when it failed or only partly verified after the brief was written. */
+  failed: { at: string; error: string } | null
+  /** Ledger events for this venture newer than the brief. */
+  new_events: number
+}
+
+const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
+
+/**
+ * The stored briefing, with every section present. It was validated before it
+ * was written, but a row from an older shape must cost its missing sections,
+ * not the page.
+ */
+function parseBrief(raw: string): ValidBriefing | null {
+  let v: Partial<ValidBriefing>
+  try {
+    v = JSON.parse(raw) as Partial<ValidBriefing>
+  } catch {
+    return null
+  }
+  if (!v || typeof v !== "object") return null
+  const h = v.headline
+  return {
+    headline: {
+      text: typeof h?.text === "string" ? h.text : "",
+      hot: typeof h?.hot === "string" ? h.hot : "",
+      waiting_count: list(v.waiting_on_you).length,
+      sources: list(h?.sources),
+    },
+    paragraph: list(v.paragraph),
+    waiting_on_you: list(v.waiting_on_you),
+    lanes: list(v.lanes),
+    inbox: list(v.inbox),
+    traffic: v.traffic && typeof v.traffic.text === "string" ? { text: v.traffic.text, sources: list(v.traffic.sources) } : null,
+    grouping_suggestions: list(v.grouping_suggestions),
+  }
+}
+
+type Db = ReturnType<typeof openReadonly>
+
+/** The observations a brief cites, by the ids it stored (its run is only a guess, see latestBrief). */
+function citedObservations(db: Db, inputIds: string): Map<string, ObservationRow> {
+  const rows = db
+    .prepare("SELECT * FROM observation WHERE id IN (SELECT value FROM json_each(?))")
+    .all(inputIds) as ObservationRow[]
+  return new Map(rows.map((r) => [r.id, r]))
+}
+
+function readBrief(db: Db, id: string): Brief | null {
+  const row = latestBrief(db, id)
+  if (!row) return null
+  const valid = parseBrief(row.valid_json)
+  if (!valid) return null
+  let report: ValidationReport = { checked: 0, dropped: 0, downgraded: 0, ids_rejected: [], reasons: [] }
+  try {
+    report = { ...report, ...(JSON.parse(row.report) as Partial<ValidationReport>) }
+  } catch {
+    // A report that does not parse costs the "based on" line, not the briefing.
+  }
+  let ids: string[] = []
+  try {
+    ids = list<string>(JSON.parse(row.input_ids))
+  } catch {
+    // Unreadable ids cost the sources' labels; the briefing still shows.
+  }
+  const observations = ids.length > 0 ? citedObservations(db, JSON.stringify(ids)) : new Map<string, ObservationRow>()
+  return { created_at: row.created_at, valid, report, observations, reads: ids.length }
+}
+
+function readRuns(db: Db, id: string, briefAt: string | null): BriefRuns {
+  const running = db
+    .prepare("SELECT started_at FROM agent_run WHERE venture_id = ? AND status = 'running' ORDER BY started_at DESC LIMIT 1")
+    .pluck()
+    .get(id) as string | undefined
+  const last = db
+    .prepare(
+      "SELECT started_at, finished_at, status, error FROM agent_run WHERE venture_id = ? AND status != 'running' ORDER BY started_at DESC, id DESC LIMIT 1"
+    )
+    .get(id) as { started_at: string; finished_at: string | null; status: string; error: string | null } | undefined
+  const failed =
+    last && (last.status === "failed" || last.status === "partial") && (briefAt === null || last.started_at > briefAt)
+      ? { at: last.finished_at ?? last.started_at, error: last.error ?? `the run ended ${last.status}` }
+      : null
+  const new_events = briefAt
+    ? (db
+        .prepare(
+          `SELECT COUNT(*) FROM events e
+           JOIN event_ventures ev ON ev.event_id = e.event_id AND ev.superseded_by IS NULL
+           WHERE ev.venture_id = ? AND e.ts > ?`
+        )
+        .pluck()
+        .get(id, briefAt) as number)
+    : 0
+  return { running_since: running ?? null, failed, new_events }
 }
 
 /**
@@ -103,11 +218,18 @@ export function readVenturePage(id: string): VenturePage | VenturesError | null 
   const config = all?.find((v) => v.id === id) ?? null
   const found = withDb((db) => {
     const venture = orbitData(db, { recentPerVenture: 0 }).ventures.find((v) => v.id === id) ?? null
-    return venture && { venture, traffic: config?.ga_properties.length ? readTraffic(db, id) : null }
+    if (!venture) return null
+    const brief = readBrief(db, id)
+    return {
+      venture,
+      traffic: config?.ga_properties.length ? readTraffic(db, id) : null,
+      brief,
+      runs: readRuns(db, id, brief?.created_at ?? null),
+    }
   })
   if (!found) return null
   const graph = computeLanes(config ? repoFolders(config.folders) : [], new Date())
-  return { ...found, config, graph, brief: null }
+  return { ...found, config, graph }
 }
 
 /** A mapped venture's last 14 days of visitors; `days` empty until the first snapshot lands. */
@@ -126,7 +248,7 @@ const DAY_MS = 86_400_000
  * day with visitors: GA omits empty days, so a quiet site would otherwise look
  * like it stopped at its last visit.
  */
-function readTraffic(db: ReturnType<typeof openReadonly>, id: string): Traffic {
+function readTraffic(db: Db, id: string): Traffic {
   const top = db
     .prepare(
       "SELECT captured_at, value_text FROM metric_snapshot WHERE venture_id = ? AND metric = 'top_pages_7d' ORDER BY captured_at DESC LIMIT 1"
@@ -218,6 +340,67 @@ export interface RosterView {
   unclaimed: string[]
   /** Null when Google Analytics has no property list yet. */
   ga: GaRow[] | null
+  /** The one grouping the agent proposes that the founder has not dismissed, if any. */
+  grouping: Grouping | null
+}
+
+/** A folder the agent thinks belongs to another venture, with what it read to think so. */
+export interface Grouping {
+  /** The folder as ventures.yml writes it in `from`, so accepting moves that entry. */
+  folder: string
+  from: string
+  from_name: string
+  to: string
+  to_name: string
+  reason: string
+  sources: SourceRef[]
+}
+
+const dismissedPath = () => join(orbitHome(), "dismissed.json")
+
+export const groupingKey = (folder: string, to: string) => `${folder} -> ${to}`
+
+/** Grouping suggestions the founder dismissed, as groupingKey strings. */
+export function readDismissed(): Set<string> {
+  try {
+    const raw = JSON.parse(readFileSync(dismissedPath(), "utf8")) as { grouping?: unknown }
+    return new Set(Array.isArray(raw.grouping) ? raw.grouping.filter((x): x is string => typeof x === "string") : [])
+  } catch {
+    return new Set()
+  }
+}
+
+/**
+ * The first suggestion, across every venture's latest brief, that still makes
+ * sense against ventures.yml as it is now: the folder is still claimed by a
+ * venture other than the one proposed, and the founder has not dismissed it.
+ */
+function pickGrouping(db: Db, config: VentureConfig[]): Grouping | null {
+  const dismissed = readDismissed()
+  const byId = new Map(config.map((v) => [v.id, v]))
+  for (const v of config) {
+    const row = latestBrief(db, v.id)
+    const brief = row && parseBrief(row.valid_json)
+    if (!row || !brief) continue
+    for (const g of brief.grouping_suggestions) {
+      const to = byId.get(g.venture)
+      const from = config.find((c) => c.id !== g.venture && repoFolders(c.folders).includes(g.folder))
+      if (!to || !from) continue
+      // The literal entry when one expands to this folder; otherwise a glob covers it.
+      const folder = from.folders.find((f) => expandHome(f) === g.folder) ?? g.folder
+      if (dismissed.has(groupingKey(folder, to.id))) continue
+      return {
+        folder,
+        from: from.id,
+        from_name: from.name,
+        to: to.id,
+        to_name: to.name,
+        reason: g.reason,
+        sources: sourceRefs(g.sources, citedObservations(db, row.input_ids)),
+      }
+    }
+  }
+  return null
 }
 
 /**
@@ -253,10 +436,10 @@ function expandFolders(globs: string[]): string[] {
  * it sits on the orbit and six months of ledger activity, newest activity
  * first.
  *
- * `waiting` comes from the agent's brief (Task 18) and open worktrees from git;
- * both read 0 here for now. Counting worktrees means git calls per repo on
- * every 30 s refresh of a page listing every venture, and the brief will carry
- * them anyway.
+ * `waiting` is what the venture page lists: git's facts merged with the
+ * latest brief's items. Open
+ * worktrees come from the lane graph, which computeLanes caches per repo until
+ * its git state changes, so the 30 s refresh costs stat calls, not git runs.
  */
 export function readRoster(): RosterView | VenturesError | null {
   const config = ventures()
@@ -266,6 +449,13 @@ export function readRoster(): RosterView | VenturesError | null {
     withDb((db) => ({
       data: orbitData(db, { now, recentPerVenture: 0 }),
       ribbons: activityRibbons(db, now),
+      waiting: new Map(
+        config.filter((v) => v.track).map((v) => {
+          const row = latestBrief(db, v.id)
+          return [v.id, (row && parseBrief(row.valid_json)?.waiting_on_you) || []] as const
+        })
+      ),
+      grouping: pickGrouping(db, config),
     })) ?? null
   const placed = new Map(ledger ? place(ledger.data).map((p) => [p.id, p]) : [])
   const ribbons = config.map((v) => ledger?.ribbons.get(v.id) ?? new Array<number>(26).fill(0))
@@ -275,6 +465,10 @@ export function readRoster(): RosterView | VenturesError | null {
     const p = placed.get(v.id)
     const days = p?.days_since ?? null
     const quiet = p?.quiet ?? false
+    // Only tracked rows say anything but "not tracked", so only they pay for git.
+    // The count is the venture page's own: git's facts plus the brief's items.
+    const graph = v.track ? computeLanes(repoFolders(v.folders), now) : null
+    const waiting = graph ? mergeWaiting(factsToWaiting(graph.facts), ledger?.waiting.get(v.id) ?? [], new Map()).length : 0
     return {
       id: v.id,
       name: v.name,
@@ -287,7 +481,13 @@ export function readRoster(): RosterView | VenturesError | null {
       last_ts: p?.last_ts ?? null,
       ribbon: ribbons[i]!,
       levels: levels[i]!,
-      status: rosterStatus({ track: v.track, quiet, days_since: days, waiting: 0, open_worktrees: 0 }),
+      status: rosterStatus({
+        track: v.track,
+        quiet,
+        days_since: days,
+        waiting,
+        open_worktrees: graph ? openWorktrees(graph) : 0,
+      }),
     }
   })
   // Sorted by activity alone, tracked or not, so flipping a switch never moves
@@ -302,5 +502,6 @@ export function readRoster(): RosterView | VenturesError | null {
     rows,
     unclaimed: unclaimedRepos(root, config),
     ga: properties && gaRows(properties, config),
+    grouping: ledger?.grouping ?? null,
   }
 }

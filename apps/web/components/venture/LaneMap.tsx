@@ -12,6 +12,10 @@ import LaneStory from "./LaneStory"
  * text). Geometry comes from layoutLanes; this file only decides which lanes
  * get a printed name, since real repos land a dozen short lanes in an evening
  * and their names cannot all fit. Every lane stays clickable and titled.
+ *
+ * A lane's printed name is what the lane was (the briefing's headline, else
+ * the merge subject's own words); the branch rides after it in small mono
+ * when there is room, and always in the tooltip.
  */
 
 const DEFAULT_WIDTH = 980
@@ -25,6 +29,8 @@ const TRACK_ROOM = 44
 const CH_STRONG = 7
 const CH_NOTE = 6.3
 const CH_MONO = 6.4
+const CH_BRANCH = 5.9
+const BRANCH_GAP = 8
 const MAX_LABEL_CHARS = 58
 // Share of the width handed out evenly between lane events (see layoutLanes).
 const COMPRESS = 0.6
@@ -36,15 +42,24 @@ interface PlacedLabel {
   x: number
   y: number
   text: string
+  branch: string | null
+  /** The full name and branch, for the tooltip. */
+  tip: string
   note: { x: number; y: number; text: string } | null
   time: boolean
 }
 
+/** What the lane was, with its branch: "Photos graded and sorted (m17-photos)". */
+const laneName = (s: LaneStoryData) => (s.label === s.short ? s.short : `${s.label} (${s.short})`)
+
 const overlaps = (a: Box, b: Box) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 
+/** Shortened at a word where one is near, so a clipped name still reads as words. */
 function clip(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text
-  return text.slice(0, Math.max(1, maxChars - 1)).trimEnd() + "…"
+  const cut = text.slice(0, Math.max(1, maxChars - 1))
+  const space = cut.lastIndexOf(" ")
+  return (space >= maxChars * 0.5 ? cut.slice(0, space) : cut).replace(/[\s,;:·-]+$/, "") + "…"
 }
 
 function placeLabels(
@@ -63,11 +78,18 @@ function placeLabels(
     const s = stories[id]
     if (!p || !s) continue
     const idle = s.state === "idle"
-    const tail = idle ? "idle" : s.headline
-    const candidates = tail ? [`${s.short} · ${clip(tail, MAX_LABEL_CHARS)}`, `${s.short} · ${clip(tail, 26)}`, s.short] : [s.short]
+    const named = (n: number) => clip(s.label, n) + (idle ? " · idle" : "")
+    const branch = s.label === s.short ? null : s.short
+    // Longest first: the whole name with its branch, then without, then shorter.
+    const candidates: Array<[string, string | null]> = [
+      [named(MAX_LABEL_CHARS), branch],
+      [named(MAX_LABEL_CHARS), null],
+      [named(30), null],
+      [named(18), null],
+    ]
     const laneY = p.label.y + 6
-    for (const text of candidates) {
-      const w = text.length * CH_STRONG
+    for (const [text, br] of candidates) {
+      const w = text.length * CH_STRONG + (br ? BRANCH_GAP + br.length * CH_BRANCH : 0)
       // A label that would run off the right edge slides back to end there.
       const x = Math.max(4, Math.min(p.label.x, right - w))
       const box: Box = [x - 3, p.label.y - 13, x + w + 3, p.label.y + 3]
@@ -83,6 +105,8 @@ function placeLabels(
         x,
         y: p.label.y,
         text,
+        branch: br,
+        tip: laneName(s),
         note: noteText ? { x: noteX, y: laneY + 18, text: noteText } : null,
         time: idle,
       })
@@ -208,6 +232,7 @@ export default function LaneMap({
             const s = stories[p.lane_id]
             const idle = p.state === "idle"
             const stroke = idle ? "var(--a-time)" : `var(--lane-${p.color})`
+            const name = s ? laneName(s) : p.lane_id
             return (
               <g
                 key={p.lane_id}
@@ -219,13 +244,13 @@ export default function LaneMap({
                 role="button"
                 tabIndex={0}
                 aria-pressed={p.lane_id === current}
-                aria-label={s ? `${s.short}: ${s.title}` : p.lane_id}
+                aria-label={s ? `${name}: ${s.title}` : p.lane_id}
                 onClick={() => choose(p.lane_id)}
                 onKeyDown={onKey(p.lane_id)}
                 onPointerEnter={() => setHover(p.lane_id)}
                 onPointerLeave={() => setHover((x) => (x === p.lane_id ? null : x))}
               >
-                <title>{s ? `${s.short}: ${s.title}` : p.lane_id}</title>
+                <title>{s && s.title !== s.label ? `${name}: ${s.title}` : name}</title>
                 <path className="v-lane-hit" d={p.d} />
                 {/* pathLength lets the draw-in animate any length; a dashed idle lane
                     keeps real units so its dashes stay even. */}
@@ -253,8 +278,14 @@ export default function LaneMap({
                 onPointerEnter={() => setHover(l.lane_id)}
                 onPointerLeave={() => setHover((x) => (x === l.lane_id ? null : x))}
               >
+                <title>{l.tip}</title>
                 <text className="v-t-strong v-t-halo" data-time={l.time || undefined} x={l.x} y={l.y}>
                   {l.text}
+                  {l.branch && (
+                    <tspan className="v-t-branch" dx={BRANCH_GAP}>
+                      {l.branch}
+                    </tspan>
+                  )}
                 </text>
                 {l.note && (
                   <text className="v-t-note v-t-halo" x={l.note.x} y={l.note.y}>

@@ -12,11 +12,13 @@ import {
   unclaimedRepos,
   type VentureConfig,
 } from "@orbit/attribute"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { propertyName } from "@orbit/collectors"
-import { open } from "@orbit/db"
+import { open, orbitHome } from "@orbit/db"
 import { loadConfig } from "@orbit/daemon/config"
 import { reattributeVenture } from "@orbit/daemon/pipeline"
-import { readGaProperties } from "../../lib/data"
+import { groupingKey, readDismissed, readGaProperties } from "../../lib/data"
 import { collectNow } from "../../lib/live"
 import { venturesError } from "../../lib/roster"
 
@@ -112,5 +114,20 @@ export async function confirmGaProperty(property: string, venture: string | null
     }
     return out
   })
+  refresh()
+}
+
+/**
+ * The founder turning down one of the agent's grouping suggestions. Kept in
+ * ~/.orbit/dismissed.json so the same proposal does not come back with every
+ * new brief; ventures.yml is not touched.
+ */
+export async function dismissGrouping(folder: string, venture: string): Promise<void> {
+  if (!ventures().some((v) => v.id === venture)) throw new Error(`unknown venture ${venture}`)
+  if (typeof folder !== "string" || !folder || folder.length > 1024) throw new Error("not a folder")
+  const dismissed = readDismissed()
+  dismissed.add(groupingKey(folder, venture))
+  mkdirSync(orbitHome(), { recursive: true })
+  writeFileSync(join(orbitHome(), "dismissed.json"), JSON.stringify({ grouping: [...dismissed].sort() }, null, 2) + "\n")
   refresh()
 }

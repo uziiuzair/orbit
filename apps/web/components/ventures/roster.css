@@ -240,3 +240,104 @@
 @media (max-width: 760px) {
   .r-ga-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; }
 }
+
+/* --- grouping suggestion --------------------------------------------------- */
+
+/* One line under the roster: the agent's proposal, its reason, and the two
+   answers. A hairline above and the mood accent's ring mark it as a question
+   rather than a row. */
+.r-suggest {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 18px;
+  margin-top: 30px;
+  padding: 16px 0 18px;
+  border-top: 1px solid var(--ln-2);
+  border-bottom: 1px solid var(--ln);
+  animation: r-suggest-in 0.5s cubic-bezier(.2, .7, .2, 1) both;
+}
+
+.r-suggest-mark {
+  width: 11px;
+  height: 11px;
+  margin: 6px 0 0 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--a);
+}
+
+.r-suggest-body { min-width: 0; }
+
+.r-suggest-line {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--tx);
+  text-wrap: pretty;
+}
+
+.r-suggest-kicker {
+  margin-right: 12px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--a);
+}
+
+.r-suggest-line strong { font-weight: 600; }
+
+.r-suggest-line code {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  color: var(--tx);
+}
+
+.r-suggest-from { color: var(--tx-2); }
+
+.r-suggest-reason {
+  max-width: 70ch;
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--tx-2);
+}
+
+.r-suggest-actions {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  padding-top: 2px;
+  white-space: nowrap;
+}
+
+.r-suggest-accept {
+  appearance: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: 99px;
+  border: 1px solid var(--a);
+  background: var(--a);
+  color: var(--a-ink);
+  transition: background 0.18s, color 0.18s;
+}
+
+.r-suggest-accept:hover:not(:disabled) { background: var(--a-deep); border-color: var(--a-deep); }
+.r-suggest-accept:disabled { opacity: 0.5; cursor: default; }
+
+@keyframes r-suggest-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .r-suggest { animation: none; }
+}
+
+@media (max-width: 760px) {
+  .r-suggest { grid-template-columns: 26px minmax(0, 1fr); }
+  .r-suggest-actions { grid-column: 2; }
+}

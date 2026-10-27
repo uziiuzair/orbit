@@ -97,3 +97,12 @@ export function venturesError(e: unknown): string {
     : String((e as Error).message ?? e).split("\n")[0]
   return `ventures.yml has an error: ${detail}`
 }
+
+/**
+ * Worktrees still carrying unmerged work: lanes on the map that have a
+ * worktree and have not rejoined trunk. A merged lane's leftover folder is
+ * housekeeping and shows on the venture page instead.
+ */
+export function openWorktrees(graph: { lanes: Array<{ worktree: string | null; state: string }> }): number {
+  return new Set(graph.lanes.filter((l) => l.worktree && l.state !== "merged").map((l) => l.worktree)).size
+}

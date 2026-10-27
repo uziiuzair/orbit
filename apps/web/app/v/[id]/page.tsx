@@ -1,36 +1,72 @@
 import Link from "next/link"
 import { notFound } from "next/navigation"
+import BriefStatus from "../../../components/venture/BriefStatus"
+import Inbox from "../../../components/venture/Inbox"
 import LaneMap from "../../../components/venture/LaneMap"
+import Source from "../../../components/venture/Source"
 import Traffic from "../../../components/venture/Traffic"
 import Waiting from "../../../components/venture/Waiting"
 import VenturesError from "../../../components/ventures/VenturesError"
+import { briefingQueue } from "../../../lib/briefing-queue"
 import { readVenturePage } from "../../../lib/data"
-import { factsToWaiting, fallbackSentence, laneStory, windowDays, type LaneStoryData } from "../../../lib/venture-view"
+import {
+  briefLaneStory,
+  factsToWaiting,
+  fallbackSentence,
+  inboxItems,
+  laneStory,
+  mergeWaiting,
+  sourceRefs,
+  windowDays,
+  type LaneStoryData,
+  type Sentence,
+} from "../../../lib/venture-view"
 import "../../../components/venture/venture.css"
 
 export const dynamic = "force-dynamic"
 
+/** The briefing's sentence split around its hot phrase; null when it has none to show. */
+function briefSentence(text: string, hot: string): Sentence | null {
+  if (!text) return null
+  const at = hot ? text.indexOf(hot) : -1
+  if (at === -1) return { before: text, hot: "", after: "" }
+  return { before: text.slice(0, at), hot, after: text.slice(at + hot.length) }
+}
+
 /**
- * The venture page, top half: the sentence, what waits on the founder, and the
- * lane map. Until the agent has prepared a briefing, every word here is read
- * off git by code, so the page is useful the first time it opens and never
- * says more than git knows.
+ * The venture page: the agent's sentence and paragraph, what waits on the
+ * founder, the lane map with each lane's story, then traffic and inbox. The
+ * briefing supplies words only; every link and label beside them is built by
+ * code from what the run recorded, and everything the model wrote is rendered
+ * as plain text. Until there is a briefing, every word is read off git, so the
+ * page is useful the first time it opens and never says more than git knows.
  */
 export default async function VenturePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const page = readVenturePage(id)
   if (!page) notFound()
   if ("error" in page) return <VenturesError error={page.error} />
-  const { venture: v, config, graph, traffic } = page
+  const { venture: v, config, graph, traffic, brief, runs } = page
   const now = new Date(graph.now)
+  const obs = brief?.observations ?? new Map()
+  const status = briefingQueue().status(id)
 
-  const waiting = factsToWaiting(graph.facts)
-  const sentence = fallbackSentence(v.name, graph, waiting)
+  const facts = factsToWaiting(graph.facts)
+  const waiting = mergeWaiting(facts, brief?.valid.waiting_on_you ?? [], obs)
+  const agentSentence = brief ? briefSentence(brief.valid.headline.text, brief.valid.headline.hot) : null
+  const sentence = agentSentence ?? fallbackSentence(v.name, graph, waiting)
+  // The hot phrase is the time accent when it is about what waits; otherwise the mood accent.
+  const hotTone = waiting.length > 0 && (!agentSentence || /\bwait/i.test(sentence.hot)) ? "time" : "hot"
   const days = windowDays(graph)
   const hasRepo = graph.facts.length > 0
 
+  const agentLanes = new Map((brief?.valid.lanes ?? []).map((l) => [l.lane_id, l]))
   const stories: Record<string, LaneStoryData> = {}
-  for (const lane of graph.lanes) stories[lane.id] = laneStory(lane, graph.facts, now)
+  for (const lane of graph.lanes) {
+    const base = laneStory(lane, graph.facts, now)
+    const agent = agentLanes.get(lane.id)
+    stories[lane.id] = agent ? briefLaneStory(base, agent, obs) : base
+  }
   // Open the story most worth reading: a lane with something waiting, then the
   // newest lane still in flight, then simply the newest.
   const initial =
@@ -40,30 +76,62 @@ export default async function VenturePage({ params }: { params: Promise<{ id: st
     null
   const notPushed = graph.facts.some((f) => f.unpushed !== 0)
 
+  const inbox = brief ? inboxItems(brief.valid.inbox, obs, now) : null
+  const agentTraffic = brief?.valid.traffic ? { text: brief.valid.traffic.text, sources: sourceRefs(brief.valid.traffic.sources, obs) } : null
+  const busy = status !== "idle"
+
   return (
     <div className="page v-page">
-      <nav className="v-crumb" aria-label="Breadcrumb">
-        <Link href="/">Your Orbit</Link>
-        <span aria-hidden> / </span>
-        <span className="v-crumb-here" aria-current="page">
-          {v.name}
-        </span>
-      </nav>
+      <header className="v-top">
+        <nav className="v-crumb" aria-label="Breadcrumb">
+          <Link href="/">Your Orbit</Link>
+          <span aria-hidden> / </span>
+          <span className="v-crumb-here" aria-current="page">
+            {v.name}
+          </span>
+        </nav>
+        <BriefStatus
+          id={id}
+          tracked={config?.track ?? false}
+          now={graph.now}
+          briefAt={brief?.created_at ?? null}
+          reads={brief?.reads ?? 0}
+          dropped={brief?.report.dropped ?? 0}
+          newEvents={runs.new_events}
+          failed={runs.failed}
+          runningSince={runs.running_since}
+          initial={status}
+        />
+      </header>
 
       <h1 className="v-lede">
         {sentence.before}
-        <em data-tone={waiting.length > 0 ? "time" : "hot"}>{sentence.hot}</em>
+        {sentence.hot && <em data-tone={hotTone}>{sentence.hot}</em>}
         {sentence.after}
+        {agentSentence && <Source sources={sourceRefs(brief!.valid.headline.sources, obs)} />}
       </h1>
 
-      {page.brief === null && (
-        <p className="v-preparing">
-          <i className="v-preparing-dot" aria-hidden />
-          Preparing your briefing. Until it is ready, this page shows what git alone can tell.
+      {brief && brief.valid.paragraph.length > 0 ? (
+        <p className="v-brief">
+          {brief.valid.paragraph.map((p, i) => (
+            <span key={i} className="v-brief-sentence">
+              {p.text}
+              <Source sources={sourceRefs(p.sources, obs)} />{" "}
+            </span>
+          ))}
         </p>
+      ) : (
+        !brief && (
+          <p className="v-preparing">
+            <i className="v-preparing-dot" data-still={!busy || undefined} aria-hidden />
+            {busy
+              ? "Preparing your briefing. Until it is ready, this page shows what git alone can tell."
+              : "No briefing yet. Until there is one, this page shows what git alone can tell."}
+          </p>
+        )
       )}
 
-      <Waiting items={waiting} checked={hasRepo} />
+      <Waiting items={waiting} checked={hasRepo || brief !== null} repo={hasRepo} />
 
       <section className="v-section v-lanes" aria-labelledby="v-lanes-label">
         <h2 className="v-label" id="v-lanes-label">
@@ -93,9 +161,10 @@ export default async function VenturePage({ params }: { params: Promise<{ id: st
         )}
       </section>
 
-      {traffic && (
+      {(traffic || inbox) && (
         <div className="v-foot">
-          <Traffic label={config?.domains[0] ?? v.name} traffic={traffic} />
+          {traffic && <Traffic label={config?.domains[0] ?? v.name} traffic={traffic} agent={agentTraffic} />}
+          {inbox && <Inbox items={inbox} />}
         </div>
       )}
     </div>

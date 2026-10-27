@@ -6,8 +6,19 @@ import type { SourceRef } from "../../lib/venture-view"
 /**
  * The small mono marker that ends a sentence and says where it came from.
  * Hovering or focusing it shows the cited sources; a click pins them open so
- * a quote can be read or a link followed. Links are only ever built by code.
+ * a quote can be read or a link followed. Links are only ever built by code,
+ * and every word here is a React text node: a quote holding a URL stays text.
+ * A source whose quote the validator could not find says so.
  */
+
+const MAX_MARKS = 2
+
+/** The marker's words: each distinct short label, the first two, then a count. */
+function markText(sources: SourceRef[]): string {
+  const marks = [...new Set(sources.map((s) => s.mark ?? s.label))]
+  const shown = marks.slice(0, MAX_MARKS).join(" · ")
+  return marks.length > MAX_MARKS ? `${shown} +${marks.length - MAX_MARKS}` : shown
+}
 export default function Source({ sources }: { sources: SourceRef[] }) {
   const [pinned, setPinned] = useState(false)
   const ref = useRef<HTMLSpanElement>(null)
@@ -33,19 +44,22 @@ export default function Source({ sources }: { sources: SourceRef[] }) {
   return (
     <span className="v-src" ref={ref} data-open={pinned || undefined}>
       <button type="button" className="v-src-mark" aria-expanded={pinned} aria-controls={id} onClick={() => setPinned((p) => !p)}>
-        {sources.map((s) => s.label).join(" · ")}
+        {markText(sources)}
       </button>
       <span className="v-src-pop" id={id} role="note">
         <span className="v-src-head">Sources</span>
         {sources.map((s, i) => (
           <span key={i} className="v-src-item">
-            {s.href ? (
-              <a href={s.href} target="_blank" rel="noreferrer">
-                {s.label}
-              </a>
-            ) : (
-              <span className="v-src-label">{s.label}</span>
-            )}
+            <span className="v-src-line">
+              {s.href ? (
+                <a href={s.href} target="_blank" rel="noreferrer">
+                  {s.label}
+                </a>
+              ) : (
+                <span className="v-src-label">{s.label}</span>
+              )}
+              {s.verified === false && <span className="v-src-unverified">not verified</span>}
+            </span>
             {s.quote && <q>{s.quote}</q>}
           </span>
         ))}
