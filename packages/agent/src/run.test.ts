@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -242,7 +242,7 @@ describe("runBriefing", () => {
     expect(server.args.slice(3)).toEqual(["agent-tools", "--run", r.runId, "--venture", "app"])
   })
 
-  it("asks for exactly the read tools, denies the rest, and runs in the first repo folder", async () => {
+  it("asks for exactly the read tools, denies the rest, and runs in an empty folder of its own", async () => {
     let req: AgentRunRequest | null = null
     await runBriefing("app", "manual", {
       runAgent: async (q) => {
@@ -269,7 +269,10 @@ describe("runBriefing", () => {
     // Nothing is both allowed and denied, and no Gmail entry names the whole server.
     expect(q.allowedTools.filter((t) => q.disallowedTools.includes(t))).toEqual([])
     expect(q.disallowedTools).not.toContain("mcp__claude_ai_Gmail")
-    expect(q.cwd).toBe(app)
+    // Never the venture's repo: its .claude/settings.json and .mcp.json would load, and the
+    // session would be filed beside the founder's own.
+    expect(q.cwd).toBe(join(outDir(utcDate()), `run-${runIdOf(q)}`))
+    expect(readdirSync(q.cwd)).toEqual([])
     expect(q.schema).toHaveProperty("properties.headline")
     // Claude Code refuses a schema that names the draft 2020-12 meta-schema.
     expect(q.schema).not.toHaveProperty("$schema")
@@ -456,6 +459,108 @@ describe("runBriefing", () => {
     expect(db.prepare("SELECT COUNT(*) FROM agent_run").pluck().get()).toBe(0)
   })
 
+  it("does not count a headless run's transcript as session activity", async () => {
+    // A briefing's own transcript in the worktree's session folder, newer than the
+    // founder's session from an hour ago; the founder's is older than the idle window.
+    const sessions = join(base, "home", ".claude", "projects", encodeClaudeProjectDir(wt))
+    const founder = join(sessions, "s1.jsonl")
+    const briefing = join(sessions, "briefing.jsonl")
+    writeFileSync(briefing, JSON.stringify({ type: "queue-operation", content: "x".repeat(20_000) }) + "\n" + JSON.stringify({ type: "user", entrypoint: "sdk-cli" }) + "\n")
+    const threeDaysAgo = new Date(Date.now() - 3 * DAY_MS)
+    utimesSync(founder, threeDaysAgo, threeDaysAgo)
+    try {
+      let lanes = ""
+      await runBriefing("app", "manual", {
+        runAgent: async (req) => {
+          lanes = observations(db, runIdOf(req))[0]!.output
+          return ok()
+        },
+      })
+      const parsed = JSON.parse(lanes) as { lanes: Array<{ id: string; state: string }> }
+      expect(parsed.lanes.find((l) => l.id === "app:lane-search")?.state).toBe("idle")
+    } finally {
+      rmSync(briefing)
+      const hourAgo = new Date(Date.now() - 3_600_000)
+      utimesSync(founder, hourAgo, hourAgo)
+    }
+  })
+
+  it("redacts Orbit's secrets from recorded Gmail output and the raw stream", async () => {
+    // A fake value, made up for this test.
+    const secret = "fake-refresh-token-0003"
+    writeFileSync(join(base, "orbit", "secrets.env"), `ORBIT_GA_CLIENT_SECRET=${secret}\n`)
+    try {
+      const leaky: ToolEvent = { ...gmailThread, output: JSON.stringify({ id: "thr-123", messages: [{ body: `your token is ${secret}` }] }) }
+      const r = await runBriefing("app", "manual", { runAgent: async () => ok({ tools: [leaky], raw: `{"type":"user","content":"${secret}"}` }) })
+      const rows = observations(db, r.runId).filter((o) => o.tool === "gmail.thread")
+      expect(rows).toHaveLength(1)
+      expect(rows[0]!.output).toContain("your token is [redacted]")
+      expect(rows[0]!.output).not.toContain(secret)
+      const raw = readFileSync(join(outDir(utcDate()), `agent-app-${r.runId}.jsonl`), "utf8")
+      expect(raw).toBe('{"type":"user","content":"[redacted]"}\n')
+    } finally {
+      rmSync(join(base, "orbit", "secrets.env"))
+    }
+  })
+
+  it("fails without running the agent while another live process holds the lock", async () => {
+    const lock = join(base, "orbit", "agent.lock")
+    // The test runner's parent is alive and is not this process.
+    writeFileSync(lock, `${process.ppid}\n`)
+    let called = false
+    try {
+      const r = await runBriefing("app", "manual", {
+        runAgent: async () => {
+          called = true
+          return ok()
+        },
+      })
+      expect(r).toEqual({ status: "failed", runId: r.runId, error: "another briefing is running" })
+      expect(called).toBe(false)
+      expect(db.prepare("SELECT status, error FROM agent_run WHERE id = ?").get(r.runId)).toEqual({ status: "failed", error: "another briefing is running" })
+      // Someone else's lock is left alone.
+      expect(readFileSync(lock, "utf8")).toBe(`${process.ppid}\n`)
+    } finally {
+      rmSync(lock, { force: true })
+    }
+  })
+
+  it("takes over a lock whose process is gone, holds it during the run and releases it after", async () => {
+    const lock = join(base, "orbit", "agent.lock")
+    // A pid far above any live one.
+    writeFileSync(lock, "999999999\n")
+    let during = ""
+    const r = await runBriefing("app", "manual", {
+      runAgent: async (req) => {
+        during = readFileSync(lock, "utf8")
+        return ok({ json: validJson(req.prompt) })
+      },
+    })
+    expect(r.status).toBe("ok")
+    expect(during).toBe(`${process.pid}\n`)
+    expect(existsSync(lock)).toBe(false)
+  })
+
+  it("runs one briefing at a time within a process too, and releases the lock when a run throws", async () => {
+    let finish: () => void = () => {}
+    const first = runBriefing("app", "manual", {
+      runAgent: (req) => new Promise((resolve) => (finish = () => resolve(ok({ json: validJson(req.prompt) })))),
+    })
+    // Let the first run reach its agent call.
+    await new Promise((r) => setTimeout(r, 50))
+    const second = await runBriefing("app", "manual", { runAgent: async () => ok() })
+    expect(second.error).toBe("another briefing is running")
+    finish()
+    expect((await first).status).toBe("ok")
+    const thrown = await runBriefing("app", "manual", {
+      runAgent: async () => {
+        throw new Error("boom")
+      },
+    })
+    expect(thrown).toMatchObject({ status: "failed", error: "boom" })
+    expect(existsSync(join(base, "orbit", "agent.lock"))).toBe(false)
+  })
+
   it("the written MCP config starts Orbit's tools server from a folder without tsx", async () => {
     let configPath = ""
     const r = await runBriefing("app", "manual", {
@@ -500,6 +605,7 @@ describe("systemPrompt", () => {
     "Never propose sending",
     "plain language with real numbers",
     "Do not use em-dashes",
+    "one short sentence, at most 14 words",
   ])("says %s", (phrase) => {
     expect(p).toContain(phrase)
   })

@@ -3,13 +3,14 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { loadVentures } from "@orbit/attribute"
-import { compareTraffic, computeLanes, listWorktrees, repoFolders, type TrafficComparison } from "@orbit/collectors"
+import { compareTraffic, computeLanes, listWorktrees, redactSecrets, repoFolders, secretValues, type TrafficComparison } from "@orbit/collectors"
 import { loadConfig } from "@orbit/daemon/config"
 import {
   finishAgentRun,
   lastSuccessfulRun,
   observations,
   open,
+  orbitHome,
   outDir,
   recordObservation,
   rfc3339,
@@ -21,7 +22,9 @@ import {
 } from "@orbit/db"
 import { runClaudeAgent, type AgentRunResult } from "@orbit/llm"
 import { threadIdsIn } from "@orbit/llm/gmail"
+import { acquireRunLock } from "./lock.ts"
 import { encodeClaudeProjectDir } from "./roots.ts"
+import { isHeadlessTranscript } from "./transcripts.ts"
 import { briefingJsonSchema, type ValidBriefing } from "./schema.ts"
 import { factsOutput, GMAIL_CITE_PREFIX, lanesOutput, systemPrompt, trafficOutput, userPrompt } from "./prompt.ts"
 import { quoteFound, validateBriefing } from "./validate.ts"
@@ -137,6 +140,9 @@ export async function runBriefing(
   if (!venture) throw new Error(`unknown venture "${ventureId}"`)
 
   const db = open()
+  // Held for the whole run, released in the finally below whatever happens.
+  mkdirSync(orbitHome(), { recursive: true })
+  const release = acquireRunLock(join(orbitHome(), "agent.lock"))
   try {
     // Read before this run starts, so the window never collapses to "since now".
     const last = lastSuccessfulRun(db, venture.id)
@@ -146,6 +152,7 @@ export async function runBriefing(
       finishAgentRun(db, runId, { status: "failed", error, ...runStats(r) })
       return { status: "failed" as const, runId, error }
     }
+    if (!release) return fail("another briefing is running")
     try {
       const folders = repoFolders(venture.folders)
       if (folders.length === 0) return fail(`venture "${venture.id}" has no repo folders`)
@@ -163,12 +170,18 @@ export async function runBriefing(
       mkdirSync(dir, { recursive: true })
       const mcpConfigPath = join(dir, `mcp-${runId}.json`)
       writeFileSync(mcpConfigPath, JSON.stringify(mcpConfig(runId, venture.id), null, 2) + "\n")
+      // The CLI runs in an empty folder of its own, never the venture's repo: a repo's
+      // .claude/settings.json and .mcp.json would otherwise load into the run, and the
+      // session would be filed under the venture's own Claude Code project folder.
+      // Orbit's tools still default to the venture's first folder.
+      const runDir = join(dir, `run-${runId}`)
+      mkdirSync(runDir, { recursive: true })
 
       const result = await runAgent({
         system: systemPrompt({ maxTurns: config.agent.maxTurns }),
         prompt: userPrompt({ venture, lanes: graph, facts: graph.facts, traffic, emailSince, observationIds: ids }),
         schema: briefingJsonSchema,
-        cwd: folders[0]!,
+        cwd: runDir,
         mcpConfigPath,
         allowedTools: ALLOWED_TOOLS,
         disallowedTools: DISALLOWED_TOOLS,
@@ -176,12 +189,16 @@ export async function runBriefing(
         ...(config.agent.maxBudgetUsd !== null ? { maxBudgetUsd: config.agent.maxBudgetUsd } : {}),
       })
       // Raw first, so a parsing or validation bug never costs what the run said (CLAUDE.md).
-      writeFileSync(join(dir, `agent-${venture.id}-${runId}.jsonl`), result.raw ? result.raw + "\n" : "")
+      // Secrets are the one thing taken out: mail can carry a token, and none is written
+      // to disk outside ~/.orbit/secrets.env and tokens/.
+      const secrets = secretValues()
+      writeFileSync(join(dir, `agent-${venture.id}-${runId}.jsonl`), result.raw ? redactSecrets(result.raw, secrets) + "\n" : "")
 
       // Kept even when the run failed: they are what the founder's mail was read for.
+      // Redacted like the tools server's output, so a quote of a secret never verifies.
       for (const t of result.tools) {
         const tool = GMAIL_OBSERVATION[t.name]
-        if (tool) recordObservation(db, runId, tool, t.input, t.output)
+        if (tool) recordObservation(db, runId, tool, t.input, redactSecrets(t.output, secrets))
       }
       if (!result.ok) return fail(result.error ?? "the agent run failed", result)
 
@@ -225,6 +242,7 @@ export async function runBriefing(
       return fail(e instanceof Error ? e.message : String(e))
     }
   } finally {
+    release?.()
     db.close()
   }
 }
@@ -298,6 +316,11 @@ function sessionActivity(folders: string[]): Map<string, string> {
   return out
 }
 
+/**
+ * The mtime of the newest session file the founder wrote. Headless runs (a briefing, or
+ * any tool driving `claude -p`) are not the founder working, so they are skipped; files
+ * are checked newest first and the scan stops at the first that is not headless.
+ */
 function newestJsonl(dir: string): number {
   let names: string[]
   try {
@@ -305,16 +328,17 @@ function newestJsonl(dir: string): number {
   } catch {
     return 0
   }
-  let newest = 0
+  const files: Array<{ path: string; mtime: number }> = []
   for (const n of names) {
     if (!n.endsWith(".jsonl")) continue
     try {
-      newest = Math.max(newest, statSync(join(dir, n)).mtimeMs)
+      files.push({ path: join(dir, n), mtime: statSync(join(dir, n)).mtimeMs })
     } catch {
       // Removed while listing.
     }
   }
-  return newest
+  files.sort((a, b) => b.mtime - a.mtime)
+  return files.find((f) => !isHeadlessTranscript(f.path))?.mtime ?? 0
 }
 
 type Traffic = TrafficComparison & { end: string; days: Array<{ date: string; users: number }> }

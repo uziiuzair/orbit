@@ -3,14 +3,17 @@ import { homedir } from "node:os"
 import { isAbsolute, join, resolve, sep } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
+import { redactSecrets } from "@orbit/collectors"
 import { orbitHome, recordObservation, type DB } from "@orbit/db"
 import { ALLOWED, runProxied } from "@orbit/proxy"
+import { isHeadlessTranscript } from "./transcripts.ts"
 
 // The only way a headless agent run can look at a venture. Two tools: exec, behind the
 // command proxy, and read_file, with the same containment. Every call, refused or not,
 // is recorded as an observation before the result goes back, and the result is
 // prefixed with that observation's id so the briefing can cite exactly what was seen.
-// The text after the prefix is byte for byte the observation's output.
+// The text after the prefix is byte for byte the observation's output, with any secret
+// Orbit holds replaced by "[redacted]" in both.
 
 const OUTPUT_CAP_BYTES = 200 * 1024
 const DEFAULT_LIMIT = 400
@@ -33,8 +36,9 @@ export function createToolsServer(opts: ToolsServerOptions): McpServer {
 
   const observe = (tool: string, input: unknown, output: string): ToolResult => {
     // Capped here as well as in recordObservation, so what the model reads is exactly
-    // what was stored.
-    const text = capBytes(output, OUTPUT_CAP_BYTES)
+    // what was stored. Redacted before either: a root can hold a .env or a log that
+    // repeats a token Orbit keeps, and neither the database nor the prompt may carry it.
+    const text = capBytes(redactSecrets(output), OUTPUT_CAP_BYTES)
     const id = recordObservation(db, runId, tool, input, text)
     return { content: [{ type: "text", text: `[obs:${id}] ${text}` }] }
   }
@@ -99,6 +103,9 @@ function readFileText(path: string, offset: number, limit: number, roots: string
     return `error: could not read "${path}" (${e instanceof Error ? e.message : String(e)})`
   }
   if (buf.subarray(0, 8192).includes(0)) return `refused: "${path}" looks binary`
+  // A headless run's transcript (an earlier briefing, say) is not the founder's words, and
+  // quoting it would pass an old run's unverified prose off as evidence.
+  if (isHeadlessTranscript(v.real)) return `refused: "${path}" is a headless agent run's transcript, not the founder's session`
 
   const lines = buf.toString("utf8").split("\n")
   // A trailing newline ends the last line rather than starting an empty one.

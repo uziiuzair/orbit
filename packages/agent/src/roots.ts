@@ -3,11 +3,15 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import type { VentureConfig } from "@orbit/attribute"
 import { listWorktrees, repoFolders } from "@orbit/collectors"
+import { isHeadlessTranscript } from "./transcripts.ts"
 
 // The folders an agent run may look at for one venture: what the founder built
 // (each repo folder and its linked worktrees) and what the founder said while
 // building it (the Claude Code session transcripts for each of those checkouts).
 // Everything the command proxy and read_file allow is contained in these.
+// Headless runs (briefings included) are not the founder talking: a session folder
+// holding nothing but their transcripts is left out, and read_file refuses one found
+// in a folder that is kept.
 
 /**
  * Claude Code's project directory name for a working directory: every
@@ -55,7 +59,18 @@ export function rootsFor(venture: VentureConfig, claudeProjects: string = join(h
       if (isDir(dir)) sessions.push(dir)
     }
   }
-  return [...unique, ...new Set(sessions)]
+  return [...unique, ...[...new Set(sessions)].filter((d) => !onlyHeadless(d))]
+}
+
+/** True when the folder has session files and every one was written by a headless run. */
+function onlyHeadless(dir: string): boolean {
+  let names: string[]
+  try {
+    names = readdirSync(dir).filter((n) => n.endsWith(".jsonl"))
+  } catch {
+    return false
+  }
+  return names.length > 0 && names.every((n) => isHeadlessTranscript(join(dir, n)))
 }
 
 function isDir(p: string): boolean {

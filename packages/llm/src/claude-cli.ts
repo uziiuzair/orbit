@@ -267,6 +267,11 @@ export function buildArgs(req: AgentRunRequest): string[] {
     "-p",
     "--output-format", "stream-json",
     "--verbose",
+    // Without this every run saves its transcript under ~/.claude/projects for its cwd,
+    // where the next run's roots and session-activity scan would find it: the agent could
+    // then quote its own earlier, unverified prose (and the mail bodies it read) back as
+    // evidence, and a briefing would count as the founder working.
+    "--no-session-persistence",
     "--tools", "",
     "--mcp-config", req.mcpConfigPath,
     "--json-schema", JSON.stringify(req.schema),

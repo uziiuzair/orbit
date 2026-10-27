@@ -97,6 +97,33 @@ describe("rootsFor", () => {
   })
 })
 
+// A session file as Claude Code writes it: a long first record (a headless run's prompt
+// pushes the entrypoint key well past 4 KB), then records naming the entrypoint.
+const transcript = (entrypoint: string) =>
+  JSON.stringify({ type: "queue-operation", operation: "enqueue", content: `${"x".repeat(20_000)} "entrypoint":"cli"` }) +
+  "\n" +
+  JSON.stringify({ type: "user", entrypoint, message: { role: "user", content: "hello" } }) +
+  "\n"
+
+describe("rootsFor with headless transcripts", () => {
+  it("leaves out a session dir holding only headless runs' transcripts, keeps a mixed one", () => {
+    const home = mkdtempSync(join(tmpdir(), "orbit-agent-home-"))
+    try {
+      const proj = join(home, ".claude", "projects")
+      const main = join(proj, encodeClaudeProjectDir(app))
+      const live = join(proj, encodeClaudeProjectDir(wt))
+      mkdirSync(main, { recursive: true })
+      mkdirSync(live, { recursive: true })
+      writeFileSync(join(main, "briefing.jsonl"), transcript("sdk-cli"))
+      writeFileSync(join(live, "briefing.jsonl"), transcript("sdk-cli"))
+      writeFileSync(join(live, "founder.jsonl"), transcript("cli"))
+      expect(rootsFor(venture([app]), proj)).toEqual([app, wt, live])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("rootsFor with removed worktrees", () => {
   it("includes session dirs of removed worktrees and never a sibling folder's", () => {
     const home = mkdtempSync(join(tmpdir(), "orbit-agent-home-"))
@@ -275,6 +302,45 @@ describe("tools server", () => {
         if (v === undefined) delete process.env[k]
         else process.env[k] = v
       }
+    }
+  })
+
+  it("read_file refuses a headless run's transcript but reads the founder's", async () => {
+    const dir = join(base, "sessions")
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, "briefing.jsonl"), transcript("sdk-cli"))
+    writeFileSync(join(dir, "founder.jsonl"), transcript("cli"))
+    const runId = startAgentRun(db, "app", "manual", "test")
+    const { call, close } = await connect(runId, [dir])
+    expect(split(await call("read_file", { path: join(dir, "briefing.jsonl") })).rest).toMatch(/^refused: .*headless agent run's transcript/)
+    expect(split(await call("read_file", { path: join(dir, "founder.jsonl") })).rest).toContain('"entrypoint":"cli"')
+    await close()
+  })
+
+  it("redacts Orbit's secrets from what it records and returns", async () => {
+    const orbit = join(base, "redact-orbit")
+    mkdirSync(join(orbit, "tokens"), { recursive: true })
+    // Fake values, made up for this test.
+    writeFileSync(join(orbit, "secrets.env"), "ORBIT_GA_CLIENT_SECRET=fake-client-secret-0001\n")
+    writeFileSync(join(orbit, "tokens", "ga-acct.json"), JSON.stringify({ access_token: "ya29.fake-access-token-0002", account: "acct" }))
+    writeFileSync(join(app, ".env.local"), "GA_SECRET=fake-client-secret-0001\nTOKEN=ya29.fake-access-token-0002\n")
+    const prev = process.env.ORBIT_HOME
+    process.env.ORBIT_HOME = orbit
+    try {
+      const runId = startAgentRun(db, "app", "manual", "test")
+      const { call, close } = await connect(runId, [app])
+      const read = split(await call("read_file", { path: join(app, ".env.local") }))
+      expect(read.rest).toBe("    1\tGA_SECRET=[redacted]\n    2\tTOKEN=[redacted]")
+      const cat = split(await call("exec", { argv: ["cat", ".env.local"], cwd: app }))
+      expect(cat.rest).toBe("GA_SECRET=[redacted]\nTOKEN=[redacted]\n")
+      const rows = observations(db, runId)
+      expect(rows.map((r) => r.output)).toEqual([read.rest, cat.rest])
+      for (const r of rows) expect(r.output).not.toMatch(/fake-client-secret|fake-access-token/)
+      await close()
+    } finally {
+      if (prev === undefined) delete process.env.ORBIT_HOME
+      else process.env.ORBIT_HOME = prev
+      rmSync(join(app, ".env.local"))
     }
   })
 

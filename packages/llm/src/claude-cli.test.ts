@@ -152,6 +152,7 @@ describe("runClaudeAgent", () => {
     expect(args).toContain("-p")
     expect(after("--output-format")).toBe("stream-json")
     expect(args).toContain("--verbose")
+    expect(args).toContain("--no-session-persistence")
     expect(after("--tools")).toBe("")
     expect(after("--allowedTools")).toBe("mcp__orbit__exec,mcp__claude_ai_Gmail__search_threads,mcp__claude_ai_Gmail__get_thread")
     expect(after("--disallowedTools")).toBe("mcp__claude_ai_Gmail__send_message,mcp__claude_ai_Notion")
