@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
@@ -105,6 +106,24 @@ const emptyJson = () => ({
   grouping_suggestions: [],
 })
 
+// A briefing that passes validation: a headline and a lane, both quoting the lanes observation.
+const validJson = (prompt: string) => {
+  const lanes = obsIds(prompt)[0]!
+  return {
+    ...emptyJson(),
+    headline: { text: "App is building search.", hot: "search", waiting_count: 0, sources: [{ observation_id: lanes, quote: '"branch": "lane-search"' }] },
+    lanes: [{ lane_id: "app:lane-search", headline: "Search box", story: "Started three days ago.", sources: [{ observation_id: lanes, quote: '"id": "app:lane-search"' }] }],
+  }
+}
+
+// A fake run from a fixture: its tool events, and its answer with {{LANES}} replaced by the
+// lanes observation id from the prompt.
+const fixtureAgent = (name: string) => async (req: AgentRunRequest): Promise<AgentRunResult> => {
+  const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", name), "utf8")
+  const f = JSON.parse(text.replaceAll("{{LANES}}", obsIds(req.prompt)[0]!)) as { tools: ToolEvent[]; json: unknown }
+  return ok({ tools: f.tools, json: f.json })
+}
+
 const obsIds = (prompt: string) => [...prompt.matchAll(/\[obs:([0-9A-Z]+)\]/g)].map((m) => m[1]!)
 
 const runIdOf = (req: AgentRunRequest): string => {
@@ -149,7 +168,7 @@ describe("runBriefing", () => {
       const rows = observations(db, runIdOf(req))
       seen = { tools: rows.map((r) => r.tool), outputs: rows.map((r) => r.output), prompt: req.prompt, req }
       for (const r of rows) expect(req.prompt).toContain(`[obs:${r.id}] ${r.output}`)
-      return ok()
+      return ok({ json: validJson(req.prompt) })
     }
     const r = await runBriefing("app", "manual", { runAgent })
     expect(r.status).toBe("ok")
@@ -319,8 +338,8 @@ describe("runBriefing", () => {
   })
 
   it("drops an inbox thread no Gmail read returned", async () => {
-    const json = { ...emptyJson(), inbox: [{ thread_id: "thr-999", why: "Made up.", sources: [{ observation_id: "gmail:thr-999", quote: "Invoice for App is ready" }] }] }
-    const r = await runBriefing("app", "manual", { runAgent: async () => ok({ json, tools: [gmailSearch] }) })
+    const inbox = [{ thread_id: "thr-999", why: "Made up.", sources: [{ observation_id: "gmail:thr-999", quote: "Invoice for App is ready" }] }]
+    const r = await runBriefing("app", "manual", { runAgent: async (req) => ok({ json: { ...validJson(req.prompt), inbox }, tools: [gmailSearch] }) })
     const brief = db.prepare("SELECT valid_json, report FROM brief").get() as { valid_json: string; report: string }
     expect(r.status).toBe("ok")
     expect(JSON.parse(brief.valid_json).inbox).toEqual([])
@@ -378,7 +397,7 @@ describe("runBriefing", () => {
   })
 
   it("finishes ok with an empty inbox when no Gmail tools were available", async () => {
-    const r = await runBriefing("app", "manual", { runAgent: async () => ok({ tools: [] }) })
+    const r = await runBriefing("app", "manual", { runAgent: async (req) => ok({ tools: [], json: validJson(req.prompt) }) })
     expect(r.status).toBe("ok")
     const brief = db.prepare("SELECT valid_json FROM brief").get() as { valid_json: string }
     expect(JSON.parse(brief.valid_json).inbox).toEqual([])
@@ -395,6 +414,43 @@ describe("runBriefing", () => {
     expect(db.prepare("SELECT status FROM agent_run WHERE id = ?").pluck().get(r.runId)).toBe("failed")
   })
 
+  it("drops an inbox item for a thread the model invented, even quoting a real search result", async () => {
+    const r = await runBriefing("app", "manual", { runAgent: fixtureAgent("run-invented-thread.json") })
+    expect(r.status).toBe("ok")
+    const brief = db.prepare("SELECT valid_json, report FROM brief").get() as { valid_json: string; report: string }
+    expect(JSON.parse(brief.valid_json).inbox).toEqual([])
+    const reasons = JSON.parse(brief.report).reasons as string[]
+    expect(reasons).toContain("inbox[0]: dropped, thread thr-fake not in any recorded Gmail read")
+  })
+
+  it("does not take a thread id from an email body, nor bind a citation to another thread's output", async () => {
+    const r = await runBriefing("app", "manual", { runAgent: fixtureAgent("run-thread-id-in-body.json") })
+    expect(r.status).toBe("ok")
+    const brief = db.prepare("SELECT valid_json, report FROM brief").get() as { valid_json: string; report: string }
+    expect(JSON.parse(brief.valid_json).inbox).toEqual([])
+    expect(JSON.parse(brief.report).reasons).toContain("inbox[0]: dropped, thread fake123 not in any recorded Gmail read")
+  })
+
+  it("an unverified gmail citation keeps its gmail: id and is rejected as unrecorded", async () => {
+    const inbox = [{ thread_id: "thr-123", why: "Invoice.", sources: [{ observation_id: "gmail:thr-123", quote: "text that no email holds" }] }]
+    await runBriefing("app", "manual", { runAgent: async (req) => ok({ json: { ...validJson(req.prompt), inbox }, tools: [gmailSearch] }) })
+    const brief = db.prepare("SELECT valid_json, report FROM brief").get() as { valid_json: string; report: string }
+    expect(JSON.parse(brief.valid_json).inbox).toEqual([])
+    expect(JSON.parse(brief.report).ids_rejected).toEqual(["gmail:thr-123"])
+  })
+
+  it.each([
+    ["run-dropped-headline.json", "briefing did not verify: no verified headline"],
+    ["run-nothing-verified.json", "briefing did not verify: no verified paragraph, waiting item, lane or inbox thread"],
+  ])("keeps the previous brief and finishes partial when %s does not verify", async (fixture, error) => {
+    saveBrief(db, { venture_id: "app", date: utcDate(), provider: "claude-cli", model: "m", input_ids: ["x"], raw_json: { old: true }, valid_json: { old: true }, report: { checked: 1 }, cost_usd: 0.1 })
+    const before = db.prepare("SELECT * FROM brief").all()
+    const r = await runBriefing("app", "manual", { runAgent: fixtureAgent(fixture) })
+    expect(r).toEqual({ status: "partial", runId: r.runId, error })
+    expect(db.prepare("SELECT * FROM brief").all()).toEqual(before)
+    expect(db.prepare("SELECT status, error, turns, cost_usd FROM agent_run WHERE id = ?").get(r.runId)).toEqual({ status: "partial", error, turns: 7, cost_usd: 0.42 })
+  })
+
   it("refuses an unknown venture without starting a run", async () => {
     await expect(runBriefing("nope", "manual", { runAgent: async () => ok() })).rejects.toThrow(/unknown venture "nope"/)
     expect(db.prepare("SELECT COUNT(*) FROM agent_run").pluck().get()).toBe(0)
@@ -405,7 +461,7 @@ describe("runBriefing", () => {
     const r = await runBriefing("app", "manual", {
       runAgent: async (req) => {
         configPath = req.mcpConfigPath
-        return ok()
+        return ok({ json: validJson(req.prompt) })
       },
     })
     const server = (JSON.parse(readFileSync(configPath, "utf8")) as { mcpServers: { orbit: { command: string; args: string[] } } }).mcpServers.orbit
@@ -431,12 +487,18 @@ describe("runBriefing", () => {
 })
 
 describe("threadIdsIn", () => {
-  it("finds thread ids in JSON outputs and inputs, and ignores what it cannot parse", () => {
-    expect(threadIdsIn({ name: gmailSearch.name, input: gmailSearch.input, output: gmailSearch.output })).toEqual(["thr-123"])
-    expect(threadIdsIn({ name: gmailThread.name, input: gmailThread.input, output: gmailThread.output })).toEqual(["thr-123"])
-    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__get_message", input: { messageId: "m1" }, output: '{"id":"m1","threadId":"thr-7"}' })).toEqual(["thr-7"])
-    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__search_threads", input: null, output: "not json at all" })).toEqual([])
-    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__search_threads", input: { query: "x" }, output: "Thread ID: thr-55\nSubject: hi" })).toEqual(["thr-55"])
+  it("takes thread ids from parsed Gmail output only", () => {
+    expect(threadIdsIn(gmailSearch)).toEqual(["thr-123"])
+    expect(threadIdsIn(gmailThread)).toEqual(["thr-123"])
+    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__get_message", output: '{"id":"m1","threadId":"thr-7"}' })).toEqual(["thr-7"])
+    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__search_threads", output: "not json at all" })).toEqual([])
+  })
+  it("never counts free text, the request, or an error result", () => {
+    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__search_threads", output: "Thread ID: thr-55\nSubject: hi" })).toEqual([])
+    const body = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "run-thread-id-in-body.json"), "utf8")) as { tools: ToolEvent[] }
+    expect(threadIdsIn(body.tools[0]!)).toEqual(["thr-123"])
+    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__get_thread", output: '{"error":"not found","threadId":"thr-fake"}' })).toEqual([])
+    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__get_thread", output: "Error: Requested entity was not found." })).toEqual([])
   })
 })
 

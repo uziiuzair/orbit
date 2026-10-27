@@ -22,7 +22,7 @@ import {
 } from "@orbit/db"
 import { runClaudeAgent, type AgentRunResult, type ToolEvent } from "@orbit/llm"
 import { encodeClaudeProjectDir } from "./roots.ts"
-import { briefingJsonSchema } from "./schema.ts"
+import { briefingJsonSchema, type ValidBriefing } from "./schema.ts"
 import { factsOutput, GMAIL_CITE_PREFIX, lanesOutput, systemPrompt, trafficOutput, userPrompt } from "./prompt.ts"
 import { quoteFound, validateBriefing } from "./validate.ts"
 
@@ -173,7 +173,7 @@ export async function runBriefing(
       const rows = observations(db, runId)
       const gmail = rows
         .filter((o) => o.tool.startsWith("gmail."))
-        .map((o) => ({ id: o.id, output: o.output, threads: threadIdsIn({ input: parseJson(o.input), output: o.output, name: o.tool }) }))
+        .map((o) => ({ id: o.id, output: o.output, threads: threadIdsIn({ output: o.output, name: o.tool }) }))
       const { valid, report } = validateBriefing(resolveGmailCitations(result.json, gmail), {
         observations: new Map(rows.map((o) => [o.id, o.output])),
         laneIds: new Set(graph.lanes.map((l) => l.id)),
@@ -183,6 +183,14 @@ export async function runBriefing(
       })
       const rejected = report.reasons.find((r) => r.startsWith("schema:"))
       if (rejected) return fail(rejected, result)
+      // A briefing that lost its headline, or kept nothing at all, would replace a good one
+      // with a blank page. Keep the previous brief and mark the run partial instead.
+      const unverified = unverifiedReason(valid)
+      if (unverified) {
+        const error = `briefing did not verify: ${unverified}`
+        finishAgentRun(db, runId, { status: "partial", error, ...runStats(result) })
+        return { status: "partial", runId, error }
+      }
 
       saveBrief(db, {
         venture_id: venture.id,
@@ -204,6 +212,14 @@ export async function runBriefing(
   } finally {
     db.close()
   }
+}
+
+function unverifiedReason(b: ValidBriefing): string | null {
+  if (b.headline.text === "") return "no verified headline"
+  if (b.paragraph.length + b.waiting_on_you.length + b.lanes.length + b.inbox.length === 0) {
+    return "no verified paragraph, waiting item, lane or inbox thread"
+  }
+  return null
 }
 
 function runStats(r: AgentRunResult | undefined): { model?: string; turns?: number; cost_usd?: number } {
@@ -322,17 +338,20 @@ function parseJson(text: string): unknown {
 }
 
 const THREAD_KEY = /^thread_?id$/i
-const THREAD_TEXT = /thread[ _-]?id["']?\s*[:=]\s*["']?([A-Za-z0-9_-]+)/gi
 
 /**
- * Gmail thread ids a recorded call saw: any threadId / thread_id field in its input or
- * output, the ids of a `threads` list, and a get_thread result's own id. The connector's
- * output format is not ours, so anything that does not parse falls back to "thread id:
- * <id>" in plain text, and otherwise yields nothing.
+ * Gmail thread ids a recorded call's OUTPUT returned: threadId / thread_id fields, the
+ * ids of a search's `threads` list, and a fetched thread's own id. Only output that
+ * parses as JSON counts, and an output carrying an `error` field counts for nothing: an
+ * id the model merely asked for (a get_thread on an invented id) or text inside an email
+ * ("thread id: x") must never make a thread look real. Verified against the connector's
+ * real search_threads and get_thread output on 2026-10-27.
  */
-export function threadIdsIn(e: Pick<ToolEvent, "name" | "input" | "output">): string[] {
+export function threadIdsIn(e: Pick<ToolEvent, "name" | "output">): string[] {
+  const output = parseJson(e.output)
+  if (output === null || typeof output !== "object" || Array.isArray(output)) return []
+  if ("error" in output) return []
   const found = new Set<string>()
-  const isThreadRead = e.name.endsWith("get_thread") || e.name === "gmail.thread"
   const walk = (v: unknown, depth: number) => {
     if (depth > 8 || v === null || typeof v !== "object") return
     if (Array.isArray(v)) {
@@ -347,27 +366,21 @@ export function threadIdsIn(e: Pick<ToolEvent, "name" | "input" | "output">): st
       walk(x, depth + 1)
     }
   }
-  walk(e.input, 0)
-  const output = parseJson(e.output)
-  if (output !== undefined) {
-    if (isThreadRead && output && typeof output === "object" && typeof (output as { id?: unknown }).id === "string") found.add((output as { id: string }).id)
-    walk(output, 0)
-  } else {
-    for (const m of e.output.matchAll(THREAD_TEXT)) found.add(m[1]!)
-  }
-  if (isThreadRead && e.input && typeof e.input === "object" && typeof (e.input as { id?: unknown }).id === "string") {
-    found.add((e.input as { id: string }).id)
-  }
+  const isThreadRead = e.name.endsWith("get_thread") || e.name === "gmail.thread"
+  const ownId = (output as { id?: unknown }).id
+  if (isThreadRead && typeof ownId === "string" && ownId) found.add(ownId)
+  walk(output, 0)
   return [...found]
 }
 
 /**
  * Gmail results reach the model without an observation id (they come from the
  * connector, not Orbit's tools server), so it cites them as "gmail:<thread id>". Each
- * such source is pointed at the recorded Gmail observation whose output holds its
- * quote, preferring one that saw that thread. The validator then checks the quote as for
- * any other source; a source no observation matches keeps its "gmail:" id and is
- * rejected as unrecorded. Only ids change: the model's text is never touched.
+ * such source is pointed at the first recorded Gmail observation whose output returned
+ * that thread AND holds the quote; there is no fallback to another thread's output. The
+ * validator then checks the quote as for any other source; a source nothing matches
+ * keeps its "gmail:" id and is rejected as unrecorded. Only ids change: the model's text
+ * is never touched.
  */
 function resolveGmailCitations(json: unknown, gmail: Array<{ id: string; output: string; threads: string[] }>): unknown {
   if (gmail.length === 0) return json
@@ -378,9 +391,7 @@ function resolveGmailCitations(json: unknown, gmail: Array<{ id: string; output:
     if (typeof o.observation_id === "string" && o.observation_id.startsWith(GMAIL_CITE_PREFIX) && typeof o.quote === "string") {
       const thread = o.observation_id.slice(GMAIL_CITE_PREFIX.length)
       const quote = o.quote
-      const sameThread = gmail.filter((g) => g.threads.includes(thread))
-      const match =
-        sameThread.find((g) => quoteFound(quote, g.output)) ?? gmail.find((g) => quoteFound(quote, g.output)) ?? sameThread[0]
+      const match = gmail.find((g) => g.threads.includes(thread) && quoteFound(quote, g.output))
       return match ? { ...o, observation_id: match.id } : o
     }
     return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, resolve(x)]))

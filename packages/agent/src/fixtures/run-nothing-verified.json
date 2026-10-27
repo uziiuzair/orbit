@@ -1,0 +1,12 @@
+{
+  "tools": [],
+  "json": {
+    "headline": { "text": "App is building search.", "hot": "search", "waiting_count": 0, "sources": [{ "observation_id": "{{LANES}}", "quote": "\"branch\": \"lane-search\"" }] },
+    "paragraph": [{ "text": "Revenue doubled.", "sources": [{ "observation_id": "{{LANES}}", "quote": "revenue doubled this week" }] }],
+    "waiting_on_you": [],
+    "lanes": [],
+    "inbox": [],
+    "traffic": null,
+    "grouping_suggestions": []
+  }
+}

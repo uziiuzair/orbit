@@ -1,0 +1,12 @@
+{
+  "tools": [],
+  "json": {
+    "headline": { "text": "App shipped a payments system.", "hot": "payments", "waiting_count": 0, "sources": [{ "observation_id": "{{LANES}}", "quote": "payments system went live" }] },
+    "paragraph": [],
+    "waiting_on_you": [],
+    "lanes": [{ "lane_id": "app:lane-search", "headline": "Search box", "story": "Started three days ago.", "sources": [{ "observation_id": "{{LANES}}", "quote": "\"id\": \"app:lane-search\"" }] }],
+    "inbox": [],
+    "traffic": null,
+    "grouping_suggestions": []
+  }
+}
