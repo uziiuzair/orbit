@@ -2,9 +2,9 @@
 import { execFileSync } from "node:child_process"
 import { Command } from "commander"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
-import { createToolsServer, rootsFor } from "@orbit/agent"
+import { createToolsServer, rootsFor, runBriefing } from "@orbit/agent"
 import { loadVentures } from "@orbit/attribute"
-import { open, utcDate } from "@orbit/db"
+import { latestBrief, open, openReadonly, utcDate } from "@orbit/db"
 import { connectGa, readSecret } from "@orbit/collectors"
 import { loadConfig, runAll, runStage, STAGES, startDaemon, type Stage } from "@orbit/daemon"
 import { doctor } from "./doctor.ts"
@@ -104,6 +104,31 @@ connect
       },
     })
     console.log(`connected Google Analytics (account ${token.account})`)
+  })
+
+program
+  .command("brief")
+  .description("run the venture briefing agent now and print the validation report")
+  .argument("<venture>", "venture id from ventures.yml")
+  .action(async (ventureId: string) => {
+    if (!loadVentures().some((v) => v.id === ventureId)) return program.error(`unknown venture "${ventureId}"`)
+    const r = await runBriefing(ventureId, "manual")
+    const db = openReadonly()
+    const run = db.prepare("SELECT model, turns, cost_usd FROM agent_run WHERE id = ?").get(r.runId) as
+      | { model: string | null; turns: number | null; cost_usd: number | null }
+      | undefined
+    const tools = db.prepare("SELECT tool, COUNT(*) n FROM observation WHERE run_id = ? GROUP BY tool ORDER BY tool").all(r.runId) as Array<{ tool: string; n: number }>
+    const brief = r.status === "ok" ? latestBrief(db, ventureId) : null
+    db.close()
+    console.log(`status   ${r.status}${r.error ? `: ${r.error}` : ""}`)
+    console.log(`run      ${r.runId}  model ${run?.model ?? "-"}  turns ${run?.turns ?? "-"}  cost $${run?.cost_usd?.toFixed(2) ?? "-"}`)
+    console.log(`reads    ${tools.map((t) => `${t.tool} ${t.n}`).join(", ") || "none"}`)
+    if (brief) {
+      const report = JSON.parse(brief.report) as { checked: number; dropped: number; downgraded: number; ids_rejected: string[]; reasons: string[] }
+      console.log(`report   checked ${report.checked}, dropped ${report.dropped}, downgraded ${report.downgraded}, ids rejected ${report.ids_rejected.length}`)
+      for (const reason of report.reasons) console.log(`         ${reason}`)
+    }
+    if (r.status !== "ok") process.exitCode = 1
   })
 
 // Spawned by the agent runner as the headless run's only MCP server. stdout carries the

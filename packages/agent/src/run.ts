@@ -1,0 +1,390 @@
+import { mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { homedir } from "node:os"
+import { dirname, join } from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { loadVentures } from "@orbit/attribute"
+import { compareTraffic, computeLanes, listWorktrees, repoFolders, type TrafficComparison } from "@orbit/collectors"
+import { loadConfig } from "@orbit/daemon/config"
+import {
+  finishAgentRun,
+  lastSuccessfulRun,
+  observations,
+  open,
+  outDir,
+  recordObservation,
+  rfc3339,
+  saveBrief,
+  startAgentRun,
+  utcDate,
+  type AgentTrigger,
+  type DB,
+} from "@orbit/db"
+import { runClaudeAgent, type AgentRunResult, type ToolEvent } from "@orbit/llm"
+import { encodeClaudeProjectDir } from "./roots.ts"
+import { briefingJsonSchema } from "./schema.ts"
+import { factsOutput, GMAIL_CITE_PREFIX, lanesOutput, systemPrompt, trafficOutput, userPrompt } from "./prompt.ts"
+import { quoteFound, validateBriefing } from "./validate.ts"
+
+// One briefing run for one venture. Code computes what it can (lanes, repo facts,
+// traffic) and records each as an observation; the headless agent explores through
+// Orbit's own tools server (which records its reads) and the founder's Gmail read tools;
+// the Gmail calls are recorded from the stream afterwards; then code validates every
+// citation against what was recorded and saves the brief. The model never writes
+// anything but its answer.
+
+const PROVIDER = "claude-cli"
+const DAY_MS = 86_400_000
+const FIRST_RUN_EMAIL_DAYS = 14
+const GMAIL = "mcp__claude_ai_Gmail__"
+
+/** Exactly what the agent may call: Orbit's two contained tools and three Gmail reads. */
+export const ALLOWED_TOOLS = [
+  "mcp__orbit__exec",
+  "mcp__orbit__read_file",
+  `${GMAIL}search_threads`,
+  `${GMAIL}get_thread`,
+  `${GMAIL}get_message`,
+]
+
+// Gmail's tools other than the three reads, by exact name (task 14's findings). The
+// server itself cannot be denied: that would hide the reads too.
+const GMAIL_DENIED = [
+  "list_labels", "list_drafts", "get_draft",
+  "send_message", "reply", "forward",
+  "create_draft", "update_draft", "delete_draft",
+  "label_message", "label_thread", "unlabel_message", "unlabel_thread", "update_message_labels",
+  "apply_sensitive_message_label", "apply_sensitive_thread_label",
+  "create_label", "update_label", "delete_label",
+  "trash_message", "trash_thread", "untrash_message", "untrash_thread",
+  "mark_message_spam", "mark_thread_spam", "unmark_message_spam", "unmark_thread_spam",
+].map((t) => GMAIL + t)
+
+/**
+ * Every other MCP server seen on the founder's machine (task 14), denied as a whole. The
+ * set changes as servers are added; the adapter kills any run whose tool list holds
+ * something outside ALLOWED_TOOLS, so a server missing here fails the run instead of
+ * reaching the model. Add it here when that happens.
+ */
+export const OTHER_MCP_SERVERS = [
+  "mcp__ai-continuum",
+  "mcp__claude_ai_Claude_Docs",
+  "mcp__claude_ai_Figma",
+  "mcp__claude_ai_Google_Calendar",
+  "mcp__claude_ai_Google_Drive",
+  "mcp__claude_ai_Notion",
+  "mcp__claude-in-chrome",
+  "mcp__ide",
+  "mcp__plugin_cloudflare_cloudflare-api",
+  "mcp__plugin_cloudflare_cloudflare-bindings",
+  "mcp__plugin_cloudflare_cloudflare-builds",
+  "mcp__plugin_cloudflare_cloudflare-docs",
+  "mcp__plugin_cloudflare_cloudflare-observability",
+  "mcp__plugin_context7_context7",
+  "mcp__plugin_continuity_continuity",
+  "mcp__plugin_figma_figma",
+  "mcp__plugin_github_github",
+  "mcp__plugin_legal_atlassian",
+  "mcp__plugin_legal_docusign",
+  "mcp__plugin_legal_egnyte",
+  "mcp__plugin_legal_slack",
+  "mcp__plugin_neon_neon",
+  "mcp__plugin_sentry_sentry",
+  "mcp__plugin_stripe_stripe",
+]
+
+/** Claude Code's built-ins; --tools "" already removes them, this says so twice. */
+const BUILTINS_DENIED = ["Bash", "Edit", "Write", "Read", "Grep", "Glob", "WebFetch", "WebSearch"]
+
+export const DISALLOWED_TOOLS = [...GMAIL_DENIED, ...OTHER_MCP_SERVERS, ...BUILTINS_DENIED]
+
+const GMAIL_OBSERVATION: Record<string, string> = {
+  [`${GMAIL}search_threads`]: "gmail.search",
+  [`${GMAIL}get_thread`]: "gmail.thread",
+  [`${GMAIL}get_message`]: "gmail.message",
+}
+
+const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..")
+const CLI = join(REPO, "packages", "cli", "src", "cli.ts")
+
+export type BriefingStatus = "ok" | "failed" | "partial"
+
+export async function runBriefing(
+  ventureId: string,
+  trigger: AgentTrigger,
+  deps: { runAgent?: typeof runClaudeAgent; now?: Date } = {},
+): Promise<{ status: BriefingStatus; runId: string; error?: string }> {
+  const runAgent = deps.runAgent ?? runClaudeAgent
+  const now = deps.now ?? new Date()
+  const config = loadConfig()
+  const ventures = loadVentures()
+  const venture = ventures.find((v) => v.id === ventureId)
+  if (!venture) throw new Error(`unknown venture "${ventureId}"`)
+
+  const db = open()
+  try {
+    // Read before this run starts, so the window never collapses to "since now".
+    const last = lastSuccessfulRun(db, venture.id)
+    const emailSince = last?.started_at ?? rfc3339(new Date(now.getTime() - FIRST_RUN_EMAIL_DAYS * DAY_MS))
+    const runId = startAgentRun(db, venture.id, trigger, PROVIDER)
+    const fail = (error: string, r?: AgentRunResult) => {
+      finishAgentRun(db, runId, { status: "failed", error, ...runStats(r) })
+      return { status: "failed" as const, runId, error }
+    }
+    try {
+      const folders = repoFolders(venture.folders)
+      if (folders.length === 0) return fail(`venture "${venture.id}" has no repo folders`)
+
+      const graph = computeLanes(folders, now, { sessionActivity: sessionActivity(folders) })
+      const traffic = readTraffic(db, venture.id)
+      const ids = {
+        lanes: recordObservation(db, runId, "lanes", { folders, now: rfc3339(now) }, lanesOutput(graph)),
+        facts: recordObservation(db, runId, "facts", { folders }, factsOutput(graph.facts)),
+        traffic: traffic ? recordObservation(db, runId, "ga.series", { venture: venture.id, days: 14 }, trafficOutput(traffic)) : null,
+      }
+
+      const date = utcDate(now)
+      const dir = outDir(date)
+      mkdirSync(dir, { recursive: true })
+      const mcpConfigPath = join(dir, `mcp-${runId}.json`)
+      writeFileSync(mcpConfigPath, JSON.stringify(mcpConfig(runId, venture.id), null, 2) + "\n")
+
+      const result = await runAgent({
+        system: systemPrompt({ maxTurns: config.agent.maxTurns }),
+        prompt: userPrompt({ venture, lanes: graph, facts: graph.facts, traffic, emailSince, observationIds: ids }),
+        schema: briefingJsonSchema,
+        cwd: folders[0]!,
+        mcpConfigPath,
+        allowedTools: ALLOWED_TOOLS,
+        disallowedTools: DISALLOWED_TOOLS,
+        timeoutMs: config.agent.timeoutMs,
+        ...(config.agent.maxBudgetUsd !== null ? { maxBudgetUsd: config.agent.maxBudgetUsd } : {}),
+      })
+      // Raw first, so a parsing or validation bug never costs what the run said (CLAUDE.md).
+      writeFileSync(join(dir, `agent-${venture.id}-${runId}.jsonl`), result.raw ? result.raw + "\n" : "")
+
+      // Kept even when the run failed: they are what the founder's mail was read for.
+      for (const t of result.tools) {
+        const tool = GMAIL_OBSERVATION[t.name]
+        if (tool) recordObservation(db, runId, tool, t.input, t.output)
+      }
+      if (!result.ok) return fail(result.error ?? "the agent run failed", result)
+
+      const rows = observations(db, runId)
+      const gmail = rows
+        .filter((o) => o.tool.startsWith("gmail."))
+        .map((o) => ({ id: o.id, output: o.output, threads: threadIdsIn({ input: parseJson(o.input), output: o.output, name: o.tool }) }))
+      const { valid, report } = validateBriefing(resolveGmailCitations(result.json, gmail), {
+        observations: new Map(rows.map((o) => [o.id, o.output])),
+        laneIds: new Set(graph.lanes.map((l) => l.id)),
+        threadIds: new Set(gmail.flatMap((g) => g.threads)),
+        ventureIds: new Set(ventures.map((v) => v.id)),
+        folders: new Set(ventures.flatMap((v) => repoFolders(v.folders))),
+      })
+      const rejected = report.reasons.find((r) => r.startsWith("schema:"))
+      if (rejected) return fail(rejected, result)
+
+      saveBrief(db, {
+        venture_id: venture.id,
+        date,
+        provider: PROVIDER,
+        model: result.model,
+        input_ids: rows.map((o) => o.id),
+        raw_json: result.json,
+        valid_json: valid,
+        report,
+        cost_usd: result.cost_usd,
+      })
+      finishAgentRun(db, runId, { status: "ok", ...runStats(result) })
+      return { status: "ok", runId }
+    } catch (e) {
+      // A run is never left "running": whatever broke is its error.
+      return fail(e instanceof Error ? e.message : String(e))
+    }
+  } finally {
+    db.close()
+  }
+}
+
+function runStats(r: AgentRunResult | undefined): { model?: string; turns?: number; cost_usd?: number } {
+  if (!r) return {}
+  return {
+    ...(r.model !== null ? { model: r.model } : {}),
+    turns: r.turns,
+    ...(r.cost_usd !== null ? { cost_usd: r.cost_usd } : {}),
+  }
+}
+
+/**
+ * The run's only MCP server: Orbit's tools, launched with this checkout's tsx. tsx is
+ * passed as a resolved file URL because a bare "tsx" resolves against the working
+ * directory, which is the venture's folder, not this repo.
+ */
+export function mcpConfig(runId: string, ventureId: string): { mcpServers: { orbit: { command: string; args: string[] } } } {
+  const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href
+  return {
+    mcpServers: {
+      orbit: { command: process.execPath, args: ["--import", tsx, CLI, "agent-tools", "--run", runId, "--venture", ventureId] },
+    },
+  }
+}
+
+/**
+ * Newest Claude Code session activity per checkout (main and worktrees), from the mtime
+ * of the session files in its ~/.claude/projects folder. Keyed by real path, the form
+ * git lists worktrees in, so computeLanes can look lanes up by their worktree.
+ */
+function sessionActivity(folders: string[]): Map<string, string> {
+  const projects = join(homedir(), ".claude", "projects")
+  const out = new Map<string, string>()
+  for (const folder of folders) {
+    let paths: string[] = [folder]
+    try {
+      paths = listWorktrees(folder).map((w) => w.path)
+    } catch {
+      // Unreadable repo: its lanes are missing from the map anyway.
+    }
+    for (const p of paths) {
+      let real: string
+      try {
+        real = realpathSync(p)
+      } catch {
+        continue
+      }
+      let newest = 0
+      for (const name of new Set([encodeClaudeProjectDir(real), encodeClaudeProjectDir(p)])) {
+        newest = Math.max(newest, newestJsonl(join(projects, name)))
+      }
+      if (newest > 0) out.set(real, rfc3339(new Date(newest)))
+    }
+  }
+  return out
+}
+
+function newestJsonl(dir: string): number {
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return 0
+  }
+  let newest = 0
+  for (const n of names) {
+    if (!n.endsWith(".jsonl")) continue
+    try {
+      newest = Math.max(newest, statSync(join(dir, n)).mtimeMs)
+    } catch {
+      // Removed while listing.
+    }
+  }
+  return newest
+}
+
+type Traffic = TrafficComparison & { end: string; days: Array<{ date: string; users: number }> }
+
+/**
+ * The venture's last 14 days of visitors and the week-on-week comparison, from the
+ * snapshots the GA collector wrote (never from Google here). Null with no snapshots.
+ * The fortnight ends on the newest snapshot, as on the venture page.
+ */
+function readTraffic(db: DB, ventureId: string): Traffic | null {
+  const top = db
+    .prepare("SELECT captured_at, value_text FROM metric_snapshot WHERE venture_id = ? AND metric = 'top_pages_7d' ORDER BY captured_at DESC LIMIT 1")
+    .get(ventureId) as { captured_at: string; value_text: string | null } | undefined
+  const newest = db
+    .prepare("SELECT MAX(captured_at) FROM metric_snapshot WHERE venture_id = ? AND metric = 'visitors_1d'")
+    .pluck()
+    .get(ventureId) as string | null
+  const end = [top?.captured_at, newest].filter((x): x is string => !!x).sort().pop()
+  if (!end) return null
+  const t = Date.parse(end)
+  const dates = Array.from({ length: 14 }, (_, i) => new Date(t - (13 - i) * DAY_MS).toISOString().slice(0, 10))
+  const rows = db
+    .prepare("SELECT captured_at date, value_int users FROM metric_snapshot WHERE venture_id = ? AND metric = 'visitors_1d' AND captured_at BETWEEN ? AND ?")
+    .all(ventureId, dates[0], end) as Array<{ date: string; users: number | null }>
+  const byDate = new Map(rows.map((r) => [r.date, r.users ?? 0]))
+  const days = dates.map((date) => ({ date, users: byDate.get(date) ?? 0 }))
+  let pages: TrafficComparison["top_pages"] = []
+  try {
+    pages = top?.value_text ? ((JSON.parse(top.value_text) as TrafficComparison).top_pages ?? []) : []
+  } catch {
+    // A snapshot that does not parse costs the pages, not the series.
+  }
+  return { ...compareTraffic(days, pages, end), end, days }
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+const THREAD_KEY = /^thread_?id$/i
+const THREAD_TEXT = /thread[ _-]?id["']?\s*[:=]\s*["']?([A-Za-z0-9_-]+)/gi
+
+/**
+ * Gmail thread ids a recorded call saw: any threadId / thread_id field in its input or
+ * output, the ids of a `threads` list, and a get_thread result's own id. The connector's
+ * output format is not ours, so anything that does not parse falls back to "thread id:
+ * <id>" in plain text, and otherwise yields nothing.
+ */
+export function threadIdsIn(e: Pick<ToolEvent, "name" | "input" | "output">): string[] {
+  const found = new Set<string>()
+  const isThreadRead = e.name.endsWith("get_thread") || e.name === "gmail.thread"
+  const walk = (v: unknown, depth: number) => {
+    if (depth > 8 || v === null || typeof v !== "object") return
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x, depth + 1)
+      return
+    }
+    for (const [k, x] of Object.entries(v)) {
+      if (THREAD_KEY.test(k) && typeof x === "string" && x) found.add(x)
+      else if (k === "threads" && Array.isArray(x)) {
+        for (const t of x) if (t && typeof t === "object" && typeof (t as { id?: unknown }).id === "string") found.add((t as { id: string }).id)
+      }
+      walk(x, depth + 1)
+    }
+  }
+  walk(e.input, 0)
+  const output = parseJson(e.output)
+  if (output !== undefined) {
+    if (isThreadRead && output && typeof output === "object" && typeof (output as { id?: unknown }).id === "string") found.add((output as { id: string }).id)
+    walk(output, 0)
+  } else {
+    for (const m of e.output.matchAll(THREAD_TEXT)) found.add(m[1]!)
+  }
+  if (isThreadRead && e.input && typeof e.input === "object" && typeof (e.input as { id?: unknown }).id === "string") {
+    found.add((e.input as { id: string }).id)
+  }
+  return [...found]
+}
+
+/**
+ * Gmail results reach the model without an observation id (they come from the
+ * connector, not Orbit's tools server), so it cites them as "gmail:<thread id>". Each
+ * such source is pointed at the recorded Gmail observation whose output holds its
+ * quote, preferring one that saw that thread. The validator then checks the quote as for
+ * any other source; a source no observation matches keeps its "gmail:" id and is
+ * rejected as unrecorded. Only ids change: the model's text is never touched.
+ */
+function resolveGmailCitations(json: unknown, gmail: Array<{ id: string; output: string; threads: string[] }>): unknown {
+  if (gmail.length === 0) return json
+  const resolve = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(resolve)
+    if (v === null || typeof v !== "object") return v
+    const o = v as Record<string, unknown>
+    if (typeof o.observation_id === "string" && o.observation_id.startsWith(GMAIL_CITE_PREFIX) && typeof o.quote === "string") {
+      const thread = o.observation_id.slice(GMAIL_CITE_PREFIX.length)
+      const quote = o.quote
+      const sameThread = gmail.filter((g) => g.threads.includes(thread))
+      const match =
+        sameThread.find((g) => quoteFound(quote, g.output)) ?? gmail.find((g) => quoteFound(quote, g.output)) ?? sameThread[0]
+      return match ? { ...o, observation_id: match.id } : o
+    }
+    return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, resolve(x)]))
+  }
+  return resolve(json)
+}
+

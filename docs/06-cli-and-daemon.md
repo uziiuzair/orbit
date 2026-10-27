@@ -24,6 +24,7 @@ orbit provider doctor
 orbit connect <gmail|gcal|github|stripe|paddle|polar|lemonsqueezy|umami|plausible|posthog|kuma|gatus|upptime|vercel|coolify|dokploy|twenty|chatwoot> [--venture <id>] [--via <claude|codex|orbit>]
 orbit venture add <id> [--folders <glob,...>] | list | edit
 orbit review [--venture <id>]
+orbit brief <venture>  # one briefing run now (trigger "manual"); prints status and the validation report
 orbit mcp
 orbit doctor
 orbit open            # opens http://127.0.0.1:7331
@@ -87,7 +88,8 @@ When the daemon is up, `run` and `status` go through `POST /api/run` and `GET /a
   "vault": "~/Library/Mobile Documents/iCloud~md~obsidian/Documents/uziiuzair",
   "ooozzyRoot": "~/ooozzy",
   "hooks": { "claudeCode": true, "codex": false, "cursor": false },
-  "privacy": { "sendBodies": false, "maxSnippetChars": 200 }
+  "privacy": { "sendBodies": false, "maxSnippetChars": 200 },
+  "agent": { "maxTurns": 40, "timeoutMs": 600000, "maxBudgetUsd": null }
 }
 ```
 

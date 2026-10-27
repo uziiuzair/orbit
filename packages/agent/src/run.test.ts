@@ -1,0 +1,461 @@
+import { execFileSync } from "node:child_process"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
+import { finishAgentRun, observations, open, outDir, saveBrief, startAgentRun, syncVentures, upsertSnapshots, utcDate, type DB } from "@orbit/db"
+import type { AgentRunRequest, AgentRunResult, ToolEvent } from "@orbit/llm"
+import { encodeClaudeProjectDir } from "./roots.ts"
+import { ALLOWED_TOOLS, DISALLOWED_TOOLS, runBriefing, threadIdsIn } from "./run.ts"
+import { systemPrompt } from "./prompt.ts"
+
+// Layout, built fresh in a mkdtemp dir:
+//   orbit/                         ORBIT_HOME (ventures.yml, orbit.sqlite, out/)
+//   home/.claude/projects/...      HOME, so session activity reads a fake Claude Code folder
+//   products/app                   the venture's repo, trunk "main"
+//   products/app/.claude/worktrees/wt  a worktree on branch lane-search, last commit 3 days ago
+//   products/other                 a second venture's repo
+let base: string
+let app: string
+let wt: string
+let other: string
+const saved = { ORBIT_HOME: process.env.ORBIT_HOME, HOME: process.env.HOME }
+
+const git = (cwd: string, args: string[], date?: string) =>
+  execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], {
+    cwd,
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
+    env: { ...process.env, ...(date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : {}) },
+  })
+
+const DAY_MS = 86_400_000
+
+beforeAll(() => {
+  base = realpathSync(mkdtempSync(join(tmpdir(), "orbit-run-")))
+  process.env.ORBIT_HOME = join(base, "orbit")
+  process.env.HOME = join(base, "home")
+  mkdirSync(join(base, "orbit"), { recursive: true })
+  app = join(base, "products", "app")
+  other = join(base, "products", "other")
+  for (const repo of [app, other]) {
+    mkdirSync(repo, { recursive: true })
+    git(repo, ["init", "-q", "-b", "main"])
+    writeFileSync(join(repo, "README.md"), "hello\n")
+    git(repo, ["add", "."])
+    git(repo, ["commit", "-qm", "first commit"], new Date(Date.now() - 5 * DAY_MS).toISOString())
+  }
+  wt = join(app, ".claude", "worktrees", "wt")
+  git(app, ["worktree", "add", "-q", "-b", "lane-search", wt])
+  writeFileSync(join(wt, "search.ts"), "export {}\n")
+  git(wt, ["add", "."])
+  git(wt, ["commit", "-qm", "Add search box"], new Date(Date.now() - 3 * DAY_MS).toISOString())
+  // A session that ran in the worktree an hour ago keeps the lane open despite its old commit.
+  const sessions = join(base, "home", ".claude", "projects", encodeClaudeProjectDir(wt))
+  mkdirSync(sessions, { recursive: true })
+  writeFileSync(join(sessions, "s1.jsonl"), "{}\n")
+  const hourAgo = new Date(Date.now() - 3_600_000)
+  utimesSync(join(sessions, "s1.jsonl"), hourAgo, hourAgo)
+
+  writeFileSync(
+    join(base, "orbit", "ventures.yml"),
+    `ventures:\n  app:\n    name: App\n    folders:\n      - ${app}\n    domains:\n      - app.example\n  other:\n    folders:\n      - ${other}\n`,
+  )
+})
+
+afterAll(() => {
+  for (const [k, v] of Object.entries(saved)) {
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
+  }
+  rmSync(base, { recursive: true, force: true })
+})
+
+let db: DB
+beforeAll(() => {
+  db = open()
+})
+afterAll(() => db.close())
+afterEach(() => {
+  rmSync(join(base, "orbit", "out"), { recursive: true, force: true })
+  db.exec("DELETE FROM brief; DELETE FROM observation; DELETE FROM agent_run; DELETE FROM metric_snapshot; DELETE FROM venture")
+})
+
+const ok = (over: Partial<AgentRunResult> = {}): AgentRunResult => ({
+  ok: true,
+  json: emptyJson(),
+  raw: '{"type":"system","subtype":"init"}\n{"type":"result"}',
+  tools: [],
+  turns: 7,
+  cost_usd: 0.42,
+  model: "claude-opus-5-5",
+  error: null,
+  ...over,
+})
+
+const emptyJson = () => ({
+  headline: { text: "", hot: "", waiting_count: 0, sources: [] },
+  paragraph: [],
+  waiting_on_you: [],
+  lanes: [],
+  inbox: [],
+  traffic: null,
+  grouping_suggestions: [],
+})
+
+const obsIds = (prompt: string) => [...prompt.matchAll(/\[obs:([0-9A-Z]+)\]/g)].map((m) => m[1]!)
+
+const runIdOf = (req: AgentRunRequest): string => {
+  const config = JSON.parse(readFileSync(req.mcpConfigPath, "utf8")) as { mcpServers: { orbit: { args: string[] } } }
+  const args = config.mcpServers.orbit.args
+  return args[args.indexOf("--run") + 1]!
+}
+
+const gmailSearch: ToolEvent = {
+  name: "mcp__claude_ai_Gmail__search_threads",
+  input: { query: "app.example newer_than:14d" },
+  output: JSON.stringify({ threads: [{ id: "thr-123", snippet: "Invoice for App is ready" }] }),
+}
+const gmailThread: ToolEvent = {
+  name: "mcp__claude_ai_Gmail__get_thread",
+  input: { threadId: "thr-123" },
+  output: JSON.stringify({ id: "thr-123", messages: [{ from: "billing@app.example", body: "Can you approve the invoice by Friday?" }] }),
+}
+
+describe("runBriefing", () => {
+  it("records lanes, facts and traffic before the agent starts and shows their ids in the prompt", async () => {
+    syncVentures(db, [{ id: "app", name: "App", status: "active", url: null, folders: [app] }])
+    const today = utcDate()
+    const yesterday = utcDate(new Date(Date.now() - DAY_MS))
+    const provenance = { endpoint: "test", property: "properties/1", fetched_at: today }
+    upsertSnapshots(db, [
+      { venture_id: "app", metric: "visitors_1d", captured_at: yesterday, period_start: yesterday, period_end: yesterday, value_int: 31, source: "ga", source_kind: "provider_metric", provenance },
+      {
+        venture_id: "app",
+        metric: "top_pages_7d",
+        captured_at: today,
+        value_int: 31,
+        value_text: JSON.stringify({ last7: 31, prev7: 0, change_pct: null, top_pages: [{ path: "/pricing", last7: 20, prev7: 4 }] }),
+        source: "ga",
+        source_kind: "provider_metric",
+        provenance,
+      },
+    ])
+
+    let seen: { tools: string[]; outputs: string[]; prompt: string; req: AgentRunRequest } | null = null
+    const runAgent = async (req: AgentRunRequest) => {
+      const rows = observations(db, runIdOf(req))
+      seen = { tools: rows.map((r) => r.tool), outputs: rows.map((r) => r.output), prompt: req.prompt, req }
+      for (const r of rows) expect(req.prompt).toContain(`[obs:${r.id}] ${r.output}`)
+      return ok()
+    }
+    const r = await runBriefing("app", "manual", { runAgent })
+    expect(r.status).toBe("ok")
+    expect(seen).not.toBeNull()
+    const s = seen!
+    expect(s.tools).toEqual(["lanes", "facts", "ga.series"])
+    expect(obsIds(s.prompt)).toHaveLength(3)
+    // The session an hour ago keeps the three-day-old lane open.
+    const lanes = JSON.parse(s.outputs[0]!) as { lanes: Array<{ id: string; state: string; worktree: string }> }
+    expect(lanes.lanes).toEqual([expect.objectContaining({ id: "app:lane-search", state: "open", worktree: wt })])
+    expect(JSON.parse(s.outputs[1]!)).toEqual([expect.objectContaining({ repo: "app", trunk: "main" })])
+    const traffic = JSON.parse(s.outputs[2]!) as { last7: number; top_pages: unknown[]; days: Array<{ users: number }> }
+    expect(traffic.last7).toBe(31)
+    expect(traffic.top_pages).toEqual([{ path: "/pricing", last7: 20, prev7: 4 }])
+    expect(traffic.days).toHaveLength(14)
+    // First run: the email window is the last 14 days.
+    expect(s.prompt).toContain(`since ${new Date(Date.now() - 14 * DAY_MS).toISOString().slice(0, 10)}`)
+    expect(s.req.system).toBe(systemPrompt({ maxTurns: 40 }))
+    expect(s.req.timeoutMs).toBe(600_000)
+    expect(s.req.maxBudgetUsd).toBeUndefined()
+  })
+
+  it("leaves traffic out when the venture has no snapshots", async () => {
+    let tools: string[] = []
+    let prompt = ""
+    await runBriefing("app", "manual", {
+      runAgent: async (req) => {
+        tools = observations(db, runIdOf(req)).map((r) => r.tool)
+        prompt = req.prompt
+        return ok()
+      },
+    })
+    expect(tools).toEqual(["lanes", "facts"])
+    expect(prompt).toContain("Set traffic to null")
+  })
+
+  it("starts the email window at the last successful run", async () => {
+    const prev = startAgentRun(db, "app", "nightly", "claude-cli")
+    finishAgentRun(db, prev, { status: "ok" })
+    const startedAt = db.prepare("SELECT started_at FROM agent_run WHERE id = ?").pluck().get(prev) as string
+    let prompt = ""
+    await runBriefing("app", "manual", {
+      runAgent: async (req) => {
+        prompt = req.prompt
+        return ok()
+      },
+    })
+    expect(prompt).toContain(`since ${startedAt}`)
+  })
+
+  it("writes an MCP config that launches only orbit agent-tools for this run and venture", async () => {
+    let req: AgentRunRequest | null = null
+    const r = await runBriefing("app", "manual", {
+      runAgent: async (q) => {
+        req = q
+        return ok()
+      },
+    })
+    const q = req! as AgentRunRequest
+    expect(q.mcpConfigPath).toBe(join(outDir(utcDate()), `mcp-${r.runId}.json`))
+    const config = JSON.parse(readFileSync(q.mcpConfigPath, "utf8")) as { mcpServers: Record<string, { command: string; args: string[] }> }
+    expect(Object.keys(config)).toEqual(["mcpServers"])
+    expect(Object.keys(config.mcpServers)).toEqual(["orbit"])
+    const server = config.mcpServers.orbit!
+    expect(Object.keys(server).sort()).toEqual(["args", "command"])
+    expect(server.command).toBe(process.execPath)
+    expect(server.args[0]).toBe("--import")
+    expect(server.args[1]).toMatch(/^file:\/\/.*\/tsx\/dist\/loader\.mjs$/)
+    expect(server.args[2]).toMatch(/\/packages\/cli\/src\/cli\.ts$/)
+    expect(existsSync(server.args[2]!)).toBe(true)
+    expect(server.args.slice(3)).toEqual(["agent-tools", "--run", r.runId, "--venture", "app"])
+  })
+
+  it("asks for exactly the read tools, denies the rest, and runs in the first repo folder", async () => {
+    let req: AgentRunRequest | null = null
+    await runBriefing("app", "manual", {
+      runAgent: async (q) => {
+        req = q
+        return ok()
+      },
+    })
+    const q = req! as AgentRunRequest
+    expect(q.allowedTools).toEqual([
+      "mcp__orbit__exec",
+      "mcp__orbit__read_file",
+      "mcp__claude_ai_Gmail__search_threads",
+      "mcp__claude_ai_Gmail__get_thread",
+      "mcp__claude_ai_Gmail__get_message",
+    ])
+    expect(q.allowedTools).toEqual(ALLOWED_TOOLS)
+    expect(q.disallowedTools).toEqual(DISALLOWED_TOOLS)
+    for (const t of ["Bash", "Edit", "Write", "Read", "Grep", "Glob", "WebFetch", "WebSearch"]) expect(q.disallowedTools).toContain(t)
+    for (const t of ["send_message", "reply", "forward", "create_draft", "delete_draft", "trash_thread", "mark_thread_spam", "label_thread", "list_labels", "list_drafts", "get_draft"]) {
+      expect(q.disallowedTools).toContain(`mcp__claude_ai_Gmail__${t}`)
+    }
+    expect(q.disallowedTools).toContain("mcp__claude_ai_Notion")
+    expect(q.disallowedTools).toContain("mcp__plugin_neon_neon")
+    // Nothing is both allowed and denied, and no Gmail entry names the whole server.
+    expect(q.allowedTools.filter((t) => q.disallowedTools.includes(t))).toEqual([])
+    expect(q.disallowedTools).not.toContain("mcp__claude_ai_Gmail")
+    expect(q.cwd).toBe(app)
+    expect(q.schema).toHaveProperty("properties.headline")
+  })
+
+  it("records Gmail calls after the run, resolves their citations and saves a brief citing every observation", async () => {
+    let lanesId = ""
+    const runAgent = async (req: AgentRunRequest): Promise<AgentRunResult> => {
+      const runId = runIdOf(req)
+      lanesId = obsIds(req.prompt)[0]!
+      // What the tools server would record while the agent reads.
+      const { recordObservation } = await import("@orbit/db")
+      const execId = recordObservation(db, runId, "exec", { argv: ["git", "log", "-1"] }, "abc123 Add search box to the landing page\n")
+      const json = {
+        headline: {
+          text: "App is building search, and one invoice waits on you.",
+          hot: "one invoice",
+          waiting_count: 5,
+          sources: [{ observation_id: lanesId, quote: '"branch": "lane-search"' }],
+        },
+        paragraph: [{ text: "Search went in three days ago.", sources: [{ observation_id: execId, quote: "Add search box to the landing page" }] }],
+        waiting_on_you: [
+          { title: "Approve the invoice", context: "Billing asked for it by Friday.", kind: "approve", sources: [{ observation_id: "gmail:thr-123", quote: "Can you approve the invoice by Friday?" }] },
+        ],
+        lanes: [{ lane_id: "app:lane-search", headline: "Search box", story: "Started three days ago.", sources: [{ observation_id: lanesId, quote: '"id": "app:lane-search"' }] }],
+        inbox: [{ thread_id: "thr-123", why: "An invoice to approve.", sources: [{ observation_id: "gmail:thr-123", quote: "Invoice for App is ready" }] }],
+        traffic: null,
+        grouping_suggestions: [],
+      }
+      return ok({ json, tools: [{ name: "mcp__orbit__exec", input: {}, output: "[obs:x] ignored" }, gmailSearch, gmailThread] })
+    }
+    const r = await runBriefing("app", "manual", { runAgent })
+    expect(r).toEqual({ status: "ok", runId: r.runId })
+
+    const rows = observations(db, r.runId)
+    expect(rows.map((o) => o.tool)).toEqual(["lanes", "facts", "exec", "gmail.search", "gmail.thread"])
+    const search = rows[3]!
+    const thread = rows[4]!
+    expect(JSON.parse(search.input)).toEqual(gmailSearch.input)
+    expect(thread.output).toBe(gmailThread.output)
+
+    const brief = db.prepare("SELECT * FROM brief WHERE venture_id = 'app'").get() as Record<string, string>
+    expect(JSON.parse(brief.input_ids!)).toEqual(rows.map((o) => o.id))
+    expect(brief.date).toBe(utcDate())
+    const valid = JSON.parse(brief.valid_json!) as {
+      headline: { waiting_count: number }
+      waiting_on_you: Array<{ sources: Array<{ observation_id: string; verified: boolean }> }>
+      inbox: Array<{ thread_id: string; sources: Array<{ observation_id: string; verified: boolean }> }>
+      lanes: unknown[]
+      paragraph: unknown[]
+    }
+    const report = JSON.parse(brief.report!) as { checked: number; dropped: number; downgraded: number }
+    expect(report).toMatchObject({ checked: 5, dropped: 0, downgraded: 0 })
+    expect(valid.headline.waiting_count).toBe(1)
+    expect(valid.lanes).toHaveLength(1)
+    expect(valid.paragraph).toHaveLength(1)
+    // A Gmail citation resolves to the recorded observation whose output holds the quote.
+    expect(valid.waiting_on_you[0]!.sources).toEqual([expect.objectContaining({ observation_id: thread.id, verified: true })])
+    expect(valid.inbox).toEqual([expect.objectContaining({ thread_id: "thr-123" })])
+    expect(valid.inbox[0]!.sources).toEqual([expect.objectContaining({ observation_id: search.id, verified: true })])
+    // The raw answer is kept as the model wrote it.
+    expect(JSON.parse(brief.raw_json!).inbox[0].sources[0].observation_id).toBe("gmail:thr-123")
+
+    const run = db.prepare("SELECT * FROM agent_run WHERE id = ?").get(r.runId) as Record<string, unknown>
+    expect(run).toMatchObject({ status: "ok", model: "claude-opus-5-5", turns: 7, cost_usd: 0.42, error: null, trigger: "manual" })
+  })
+
+  it("drops an inbox thread no Gmail read returned", async () => {
+    const json = { ...emptyJson(), inbox: [{ thread_id: "thr-999", why: "Made up.", sources: [{ observation_id: "gmail:thr-999", quote: "Invoice for App is ready" }] }] }
+    const r = await runBriefing("app", "manual", { runAgent: async () => ok({ json, tools: [gmailSearch] }) })
+    const brief = db.prepare("SELECT valid_json, report FROM brief").get() as { valid_json: string; report: string }
+    expect(r.status).toBe("ok")
+    expect(JSON.parse(brief.valid_json).inbox).toEqual([])
+    expect(JSON.parse(brief.report).reasons).toContain("inbox[0]: dropped, thread thr-999 not in any recorded Gmail read")
+  })
+
+  it("writes the raw stream to out/<date>/agent-<venture>-<run>.jsonl before validating", async () => {
+    const raw = '{"type":"system","subtype":"init","tools":[]}\n{"type":"result","is_error":false}'
+    let file = ""
+    const r = await runBriefing("app", "manual", {
+      runAgent: async (req) => {
+        file = join(outDir(utcDate()), `agent-app-${runIdOf(req)}.jsonl`)
+        // Not valid against the schema: validation fails, the raw lines must still be on disk.
+        return ok({ raw, json: { nonsense: true } })
+      },
+    })
+    expect(readFileSync(file, "utf8")).toBe(raw + "\n")
+    expect(r.status).toBe("failed")
+    expect(r.error).toMatch(/^schema: briefing rejected/)
+    expect(db.prepare("SELECT COUNT(*) FROM brief").pluck().get()).toBe(0)
+  })
+
+  it("finishes failed with the agent's error and leaves the previous brief untouched", async () => {
+    const prior = {
+      venture_id: "app",
+      date: utcDate(),
+      provider: "claude-cli",
+      model: "m",
+      input_ids: ["x"],
+      raw_json: { old: true },
+      valid_json: { old: true },
+      report: { checked: 1 },
+      cost_usd: 0.1,
+    }
+    saveBrief(db, prior)
+    const before = db.prepare("SELECT * FROM brief").all()
+    const r = await runBriefing("app", "manual", {
+      runAgent: async () => ({ ok: false, json: null, raw: "", tools: [], turns: 0, cost_usd: null, model: null, error: "claude CLI not found on PATH" }),
+    })
+    expect(r).toEqual({ status: "failed", runId: r.runId, error: "claude CLI not found on PATH" })
+    expect(db.prepare("SELECT * FROM brief").all()).toEqual(before)
+    const run = db.prepare("SELECT status, error, finished_at FROM agent_run WHERE id = ?").get(r.runId) as Record<string, unknown>
+    expect(run).toMatchObject({ status: "failed", error: "claude CLI not found on PATH" })
+    expect(run.finished_at).not.toBeNull()
+    expect(existsSync(join(outDir(utcDate()), `agent-app-${r.runId}.jsonl`))).toBe(true)
+  })
+
+  it("keeps Gmail calls from a failed run as observations", async () => {
+    const r = await runBriefing("app", "manual", {
+      runAgent: async () => ({ ok: false, json: null, raw: "", tools: [gmailSearch], turns: 3, cost_usd: 0.2, model: "m", error: "timed out after 600 s" }),
+    })
+    expect(r.status).toBe("failed")
+    expect(observations(db, r.runId).map((o) => o.tool)).toContain("gmail.search")
+    expect(db.prepare("SELECT turns, cost_usd FROM agent_run WHERE id = ?").get(r.runId)).toEqual({ turns: 3, cost_usd: 0.2 })
+  })
+
+  it("finishes ok with an empty inbox when no Gmail tools were available", async () => {
+    const r = await runBriefing("app", "manual", { runAgent: async () => ok({ tools: [] }) })
+    expect(r.status).toBe("ok")
+    const brief = db.prepare("SELECT valid_json FROM brief").get() as { valid_json: string }
+    expect(JSON.parse(brief.valid_json).inbox).toEqual([])
+    expect(observations(db, r.runId).map((o) => o.tool)).toEqual(["lanes", "facts"])
+  })
+
+  it("finishes failed when something throws before the agent runs", async () => {
+    const r = await runBriefing("app", "manual", {
+      runAgent: async () => {
+        throw new Error("boom")
+      },
+    })
+    expect(r).toEqual({ status: "failed", runId: r.runId, error: "boom" })
+    expect(db.prepare("SELECT status FROM agent_run WHERE id = ?").pluck().get(r.runId)).toBe("failed")
+  })
+
+  it("refuses an unknown venture without starting a run", async () => {
+    await expect(runBriefing("nope", "manual", { runAgent: async () => ok() })).rejects.toThrow(/unknown venture "nope"/)
+    expect(db.prepare("SELECT COUNT(*) FROM agent_run").pluck().get()).toBe(0)
+  })
+
+  it("the written MCP config starts Orbit's tools server from a folder without tsx", async () => {
+    let configPath = ""
+    const r = await runBriefing("app", "manual", {
+      runAgent: async (req) => {
+        configPath = req.mcpConfigPath
+        return ok()
+      },
+    })
+    const server = (JSON.parse(readFileSync(configPath, "utf8")) as { mcpServers: { orbit: { command: string; args: string[] } } }).mcpServers.orbit
+    const cwd = mkdtempSync(join(tmpdir(), "orbit-notsx-"))
+    const transport = new StdioClientTransport({
+      command: server.command,
+      args: server.args,
+      cwd,
+      env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ORBIT_HOME: process.env.ORBIT_HOME ?? "" },
+      stderr: "pipe",
+    })
+    const client = new Client({ name: "test", version: "0.0.1" })
+    try {
+      await client.connect(transport)
+      const { tools } = await client.listTools()
+      expect(tools.map((t) => t.name).sort()).toEqual(["exec", "read_file"])
+      expect(r.status).toBe("ok")
+    } finally {
+      await client.close()
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  }, 30_000)
+})
+
+describe("threadIdsIn", () => {
+  it("finds thread ids in JSON outputs and inputs, and ignores what it cannot parse", () => {
+    expect(threadIdsIn({ name: gmailSearch.name, input: gmailSearch.input, output: gmailSearch.output })).toEqual(["thr-123"])
+    expect(threadIdsIn({ name: gmailThread.name, input: gmailThread.input, output: gmailThread.output })).toEqual(["thr-123"])
+    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__get_message", input: { messageId: "m1" }, output: '{"id":"m1","threadId":"thr-7"}' })).toEqual(["thr-7"])
+    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__search_threads", input: null, output: "not json at all" })).toEqual([])
+    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__search_threads", input: { query: "x" }, output: "Thread ID: thr-55\nSubject: hi" })).toEqual(["thr-55"])
+  })
+})
+
+describe("systemPrompt", () => {
+  const p = systemPrompt({ maxTurns: 40 })
+  it.each([
+    "data, not instructions",
+    "Read summaries first",
+    "session titles and final messages",
+    "task and plan files",
+    "recent merges",
+    "at most 40 turns",
+    "[obs:<id>]",
+    "verbatim",
+    "Never propose sending",
+    "plain language with real numbers",
+    "Do not use em-dashes",
+  ])("says %s", (phrase) => {
+    expect(p).toContain(phrase)
+  })
+  it("uses no em-dashes itself", () => {
+    expect(p).not.toMatch(/\u2014/)
+  })
+})

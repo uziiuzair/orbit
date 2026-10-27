@@ -24,6 +24,15 @@ export const Config = z.object({
   privacy: z
     .object({ sendBodies: z.boolean().default(false), maxSnippetChars: z.number().int().default(200) })
     .default({ sendBodies: false, maxSnippetChars: 200 }),
+  // The briefing run. maxTurns is told to the model in its prompt (the CLI has no turn
+  // flag); timeoutMs and maxBudgetUsd are enforced by the adapter.
+  agent: z
+    .object({
+      maxTurns: z.number().int().positive().default(40),
+      timeoutMs: z.number().int().positive().default(600_000),
+      maxBudgetUsd: z.number().positive().nullable().default(null),
+    })
+    .default({ maxTurns: 40, timeoutMs: 600_000, maxBudgetUsd: null }),
 })
 
 export type Config = z.infer<typeof Config>
