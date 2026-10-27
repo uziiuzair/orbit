@@ -292,7 +292,7 @@ function wholeServerEntries(allowedTools: string[]): string[] {
 // of the session (the venture repo's agent instructions are not Orbit's, and memory
 // would carry one run's context into the next).
 export function childEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {}
+  const env = {} as NodeJS.ProcessEnv // Next's types in the web app make NODE_ENV mandatory
   for (const [k, v] of Object.entries(base)) {
     if (k.endsWith("_API_KEY") || k === "ANTHROPIC_AUTH_TOKEN") continue
     env[k] = v

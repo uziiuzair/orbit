@@ -588,7 +588,9 @@ function checkRepo(base: string, roots: string[]): string {
 // GIT_CONFIG_PARAMETERS, GIT_ALTERNATE_OBJECT_DIRECTORIES, RIPGREP_CONFIG_PATH, and no
 // secrets. PATH is fixed rather than inherited, so a relative or project-writable entry
 // in Orbit's PATH (pnpm prepends node_modules/.bin) can never pick which binary runs.
-export function proxyEnv(): Record<string, string> {
+export function proxyEnv(): NodeJS.ProcessEnv {
+  // Typed as ProcessEnv so spawn accepts it in every consumer, including the web app
+  // whose Next types make NODE_ENV mandatory on that interface.
   return {
     PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
     HOME: process.env.HOME ?? homedir(),
@@ -598,7 +600,7 @@ export function proxyEnv(): Record<string, string> {
     GIT_PAGER: "cat",
     GIT_TERMINAL_PROMPT: "0",
     GIT_OPTIONAL_LOCKS: "0",
-  }
+  } as unknown as NodeJS.ProcessEnv
 }
 
 // The static walk above can disagree with git's own discovery (implicit bare repos,

@@ -23,6 +23,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@orbit/agent':
+        specifier: workspace:*
+        version: link:../../packages/agent
       '@orbit/attribute':
         specifier: workspace:*
         version: link:../../packages/attribute
@@ -38,6 +41,9 @@ importers:
       better-sqlite3:
         specifier: ^13.0.3
         version: 13.0.3
+      croner:
+        specifier: ^10.0.1
+        version: 10.0.1
       d3-drag:
         specifier: ^3.0.0
         version: 3.0.0

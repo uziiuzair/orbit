@@ -1,5 +1,4 @@
-import { mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
-import { createRequire } from "node:module"
+import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -104,8 +103,23 @@ const GMAIL_OBSERVATION: Record<string, string> = {
   [`${GMAIL}get_message`]: "gmail.message",
 }
 
-const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..")
-const CLI = join(REPO, "packages", "cli", "src", "cli.ts")
+/**
+ * This checkout's root, found by walking up to pnpm-workspace.yaml. Not a fixed number of
+ * "..": inside the Next server bundle import.meta.url can point into apps/web/.next, and
+ * the walk lands on the same root from there or from packages/agent/src. ORBIT_REPO wins
+ * when a launcher knows better; the working directory is the last resort.
+ */
+export function repoRoot(from: string = fileURLToPath(import.meta.url)): string {
+  const fixed = process.env.ORBIT_REPO
+  if (fixed && existsSync(join(fixed, "pnpm-workspace.yaml"))) return fixed
+  for (const start of [dirname(from), process.cwd()]) {
+    for (let d = start; ; d = dirname(d)) {
+      if (existsSync(join(d, "pnpm-workspace.yaml"))) return d
+      if (dirname(d) === d) break
+    }
+  }
+  throw new Error("cannot find the Orbit checkout (no pnpm-workspace.yaml above this file or the working directory)")
+}
 
 export type BriefingStatus = "ok" | "failed" | "partial"
 
@@ -237,10 +251,16 @@ function runStats(r: AgentRunResult | undefined): { model?: string; turns?: numb
  * directory, which is the venture's folder, not this repo.
  */
 export function mcpConfig(runId: string, ventureId: string): { mcpServers: { orbit: { command: string; args: string[] } } } {
-  const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href
+  const repo = repoRoot()
+  // Resolved from the repo, not from this file: a bundled import.meta.url resolves nothing.
+  // createRequire comes from getBuiltinModule so the Next bundler does not recognise the
+  // call: it would otherwise try to bundle tsx's loader into the server, or warn.
+  const { createRequire } = process.getBuiltinModule("node:module")
+  const tsx = pathToFileURL(createRequire(join(repo, "package.json")).resolve("tsx")).href
+  const cli = join(repo, "packages", "cli", "src", "cli.ts")
   return {
     mcpServers: {
-      orbit: { command: process.execPath, args: ["--import", tsx, CLI, "agent-tools", "--run", runId, "--venture", ventureId] },
+      orbit: { command: process.execPath, args: ["--import", tsx, cli, "agent-tools", "--run", runId, "--venture", ventureId] },
     },
   }
 }

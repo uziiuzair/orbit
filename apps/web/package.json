@@ -10,11 +10,13 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@orbit/agent": "workspace:*",
     "@orbit/attribute": "workspace:*",
     "@orbit/collectors": "workspace:*",
     "@orbit/daemon": "workspace:*",
     "@orbit/db": "workspace:*",
     "better-sqlite3": "^13.0.3",
+    "croner": "^10.0.1",
     "d3-drag": "^3.0.0",
     "d3-force": "^3.0.0",
     "d3-selection": "^3.0.0",
