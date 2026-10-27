@@ -124,6 +124,27 @@ describe("collectGa", () => {
     expect(text).not.toContain("at-fake")
   })
 
+  it("writes the raw property-list responses to out/<date>/ before parsing them", async () => {
+    // A summaries page that does not parse as expected still lands on disk first.
+    const broken = vi.fn(async (url: string | URL | Request) =>
+      String(url).includes("accountSummaries") ? json({ accountSummaries: "not a list" }) : json(fx("ga-data-streams")),
+    )
+    await run(broken as never).go()
+    expect(JSON.parse(readFileSync(join(outDir(date), "ga-properties.json"), "utf8"))).toEqual([
+      { url: expect.stringContaining("/accountSummaries?"), body: { accountSummaries: "not a list" } },
+    ])
+
+    await run(stub()).go()
+    const raw = JSON.parse(readFileSync(join(outDir(date), "ga-properties.json"), "utf8")) as Array<{ url: string; body: unknown }>
+    expect(raw.map((r) => r.url.replace(/\?.*/, ""))).toEqual([
+      "https://analyticsadmin.googleapis.com/v1beta/accountSummaries",
+      "https://analyticsadmin.googleapis.com/v1beta/properties/000000001/dataStreams",
+      "https://analyticsadmin.googleapis.com/v1beta/properties/000000002/dataStreams",
+    ])
+    expect(raw[0]!.body).toEqual(fx("ga-account-summaries"))
+    expect(JSON.stringify(raw)).not.toContain("at-fake")
+  })
+
   it("skips ventures without ga_properties", async () => {
     const f = stub()
     const { db, go } = run(f)

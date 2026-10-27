@@ -19,8 +19,10 @@ export function open(file: string = dbPath()): DB {
 }
 
 /**
- * Open for reading only, without migrating. The web UI and `orbit mcp` use
- * this: they never write, and they must not race the daemon on DDL.
+ * Open for reading only, without migrating, so a reader never races the daemon
+ * on DDL. The web UI's page reads (lib/data.ts) and `orbit brief`'s report use
+ * this; the web server's writes (venture edits, the briefing queue, live
+ * collection) go through open().
  */
 export function openReadonly(file: string = dbPath()): DB {
   const db = new Database(file, { readonly: true, fileMustExist: true })

@@ -59,13 +59,22 @@ interface DataStreams {
   dataStreams?: Array<{ webStreamData?: { defaultUri?: string } }>
 }
 
-/** Every property the account can read, with the first web stream's URL as its website. */
-export async function listProperties(token: string, fetchImpl: typeof fetch = fetch): Promise<GaProperty[]> {
+/**
+ * Every property the account can read, with the first web stream's URL as its website.
+ * `raw` sees each response before anything is read from it, so a caller can keep it.
+ */
+export async function listProperties(
+  token: string,
+  fetchImpl: typeof fetch = fetch,
+  raw: (url: string, body: unknown) => void = () => {},
+): Promise<GaProperty[]> {
   const found: Array<{ id: string; name: string }> = []
   let page: string | undefined
   do {
     const q = new URLSearchParams({ pageSize: "200", ...(page ? { pageToken: page } : {}) })
-    const r = await getJson<AccountSummaries>(`${ADMIN}/accountSummaries?${q}`, token, fetchImpl)
+    const url = `${ADMIN}/accountSummaries?${q}`
+    const r = await getJson<AccountSummaries>(url, token, fetchImpl)
+    raw(url, r)
     for (const a of r.accountSummaries ?? []) {
       for (const p of a.propertySummaries ?? []) found.push({ id: p.property, name: p.displayName ?? p.property })
     }
@@ -76,7 +85,9 @@ export async function listProperties(token: string, fetchImpl: typeof fetch = fe
   for (const p of found) {
     let website: string | null = null
     try {
-      const s = await getJson<DataStreams>(`${ADMIN}/${p.id}/dataStreams`, token, fetchImpl)
+      const url = `${ADMIN}/${p.id}/dataStreams`
+      const s = await getJson<DataStreams>(url, token, fetchImpl)
+      raw(url, s)
       website = s.dataStreams?.find((d) => d.webStreamData?.defaultUri)?.webStreamData?.defaultUri ?? null
     } catch {
       // A property whose streams cannot be read is still worth listing.
@@ -191,7 +202,13 @@ export async function collectGa(ctx: RunContext, fetchImpl: typeof fetch = fetch
   mkdirSync(dir, { recursive: true })
 
   try {
-    const properties = await listProperties(token, fetchImpl)
+    // Raw first (CLAUDE.md): every Admin API response, rewritten as each one lands, so
+    // the file holds whatever came back even if a later request or the parsing fails.
+    const responses: Array<{ url: string; body: unknown }> = []
+    const properties = await listProperties(token, fetchImpl, (url, body) => {
+      responses.push({ url, body })
+      writeFileSync(join(dir, "ga-properties.json"), JSON.stringify(responses, null, 2))
+    })
     mkdirSync(orbitHome(), { recursive: true })
     writeFileSync(join(orbitHome(), "ga-properties.json"), JSON.stringify({ fetched_at: rfc3339(), properties }, null, 2))
   } catch (e) {

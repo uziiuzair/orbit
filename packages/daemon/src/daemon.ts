@@ -30,9 +30,12 @@ export function startDaemon({ foreground }: { foreground: boolean }): void {
     runAll({ db, log: plog }).catch(failed("nightly"))
   })
   if (config.schedule.light) {
-    new Cron(config.schedule.light, async () => {
-      await runStage("collect", { db, log: plog })
-      await runStage("attribute", { db, log: plog })
+    // Caught like the other jobs: croner does not await the callback, so a throw here
+    // would be an unhandled rejection that takes the daemon down.
+    new Cron(config.schedule.light, () => {
+      runStage("collect", { db, log: plog })
+        .then(() => runStage("attribute", { db, log: plog }))
+        .catch(failed("light"))
     })
   }
 
