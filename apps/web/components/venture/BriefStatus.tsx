@@ -11,7 +11,7 @@ const POLL_MS = 4000
 const TICK_MS = 30_000
 const REASON_MAX = 140
 
-/** "just now", "6 min ago", "3 h ago", "2 days ago": how old the briefing is. */
+/** "just now", "6 min ago", "3 h ago", "2 days ago": how old the briefing is, as in "read 6 min ago". */
 export function sinceText(fromIso: string, nowMs: number): string {
   const min = Math.max(0, Math.round((nowMs - Date.parse(fromIso)) / 60_000))
   if (min < 1) return "just now"
@@ -121,19 +121,20 @@ export default function BriefStatus({
       ) : briefAt ? (
         <span className="v-status-line">
           <i className="v-status-dot" aria-hidden />
-          Read {sinceText(briefAt, clock)}
+          read {sinceText(briefAt, clock)}
         </span>
       ) : (
-        <span className="v-status-line">No briefing yet</span>
+        <span className="v-status-line">no briefing yet</span>
       )}
       {briefAt && (
         <span className="v-status-meta tabular">
-          Based on {plural(reads, "read", "reads")}, {dropped === 0 ? "nothing dropped" : `${plural(dropped, "sentence", "sentences")} dropped`}
+          based on {plural(reads, "read", "reads")}
+          {dropped > 0 && `, ${plural(dropped, "sentence", "sentences")} dropped`}
         </span>
       )}
       {briefAt && newEvents > 0 && !busy && (
-        <span className="v-status-meta tabular" data-tone="time">
-          New activity since: {plural(newEvents, "event", "events")}
+        <span className="v-status-meta" data-tone="time" title={`${plural(newEvents, "event", "events")} since this briefing`}>
+          new activity since
         </span>
       )}
       {failed && !busy && (

@@ -149,11 +149,21 @@ function parseBrief(raw: string): ValidBriefing | null {
 
 type Db = ReturnType<typeof openReadonly>
 
+/** A brief's stored observation ids; a malformed row costs the sources' labels, never the page. */
+function citedIds(raw: string): string[] {
+  try {
+    return list<unknown>(JSON.parse(raw)).filter((x): x is string => typeof x === "string")
+  } catch {
+    return []
+  }
+}
+
 /** The observations a brief cites, by the ids it stored (its run is only a guess, see latestBrief). */
-function citedObservations(db: Db, inputIds: string): Map<string, ObservationRow> {
+function citedObservations(db: Db, ids: string[]): Map<string, ObservationRow> {
+  if (ids.length === 0) return new Map()
   const rows = db
     .prepare("SELECT * FROM observation WHERE id IN (SELECT value FROM json_each(?))")
-    .all(inputIds) as ObservationRow[]
+    .all(JSON.stringify(ids)) as ObservationRow[]
   return new Map(rows.map((r) => [r.id, r]))
 }
 
@@ -168,14 +178,8 @@ function readBrief(db: Db, id: string): Brief | null {
   } catch {
     // A report that does not parse costs the "based on" line, not the briefing.
   }
-  let ids: string[] = []
-  try {
-    ids = list<string>(JSON.parse(row.input_ids))
-  } catch {
-    // Unreadable ids cost the sources' labels; the briefing still shows.
-  }
-  const observations = ids.length > 0 ? citedObservations(db, JSON.stringify(ids)) : new Map<string, ObservationRow>()
-  return { created_at: row.created_at, valid, report, observations, reads: ids.length }
+  const ids = citedIds(row.input_ids)
+  return { created_at: row.created_at, valid, report, observations: citedObservations(db, ids), reads: ids.length }
 }
 
 function readRuns(db: Db, id: string, briefAt: string | null): BriefRuns {
@@ -396,7 +400,7 @@ function pickGrouping(db: Db, config: VentureConfig[]): Grouping | null {
         to: to.id,
         to_name: to.name,
         reason: g.reason,
-        sources: sourceRefs(g.sources, citedObservations(db, row.input_ids)),
+        sources: sourceRefs(g.sources, citedObservations(db, citedIds(row.input_ids))),
       }
     }
   }

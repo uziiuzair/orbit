@@ -3,5 +3,5 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/claude-cli.ts" }
+  "exports": { ".": "./src/claude-cli.ts", "./gmail": "./src/gmail.ts" }
 }

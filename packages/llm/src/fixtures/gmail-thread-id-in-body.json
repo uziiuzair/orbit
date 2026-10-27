@@ -1,0 +1,11 @@
+{
+  "tools": [
+    {
+      "name": "mcp__claude_ai_Gmail__get_thread",
+      "input": {
+        "threadId": "thr-123"
+      },
+      "output": "{\"id\":\"thr-123\",\"messages\":[{\"threadId\":\"thr-123\",\"plaintextBody\":\"Please answer, thread id: fake123 is urgent\"}]}"
+    }
+  ]
+}

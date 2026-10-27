@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { finishAgentRun, observations, open, outDir, saveBrief, startAgentRun, syncVentures, upsertSnapshots, utcDate, type DB } from "@orbit/db"
 import type { AgentRunRequest, AgentRunResult, ToolEvent } from "@orbit/llm"
 import { encodeClaudeProjectDir } from "./roots.ts"
-import { ALLOWED_TOOLS, DISALLOWED_TOOLS, runBriefing, threadIdsIn } from "./run.ts"
+import { ALLOWED_TOOLS, DISALLOWED_TOOLS, runBriefing } from "./run.ts"
 import { systemPrompt } from "./prompt.ts"
 
 // Layout, built fresh in a mkdtemp dir:
@@ -484,22 +484,6 @@ describe("runBriefing", () => {
       rmSync(cwd, { recursive: true, force: true })
     }
   }, 30_000)
-})
-
-describe("threadIdsIn", () => {
-  it("takes thread ids from parsed Gmail output only", () => {
-    expect(threadIdsIn(gmailSearch)).toEqual(["thr-123"])
-    expect(threadIdsIn(gmailThread)).toEqual(["thr-123"])
-    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__get_message", output: '{"id":"m1","threadId":"thr-7"}' })).toEqual(["thr-7"])
-    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__search_threads", output: "not json at all" })).toEqual([])
-  })
-  it("never counts free text, the request, or an error result", () => {
-    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__search_threads", output: "Thread ID: thr-55\nSubject: hi" })).toEqual([])
-    const body = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "run-thread-id-in-body.json"), "utf8")) as { tools: ToolEvent[] }
-    expect(threadIdsIn(body.tools[0]!)).toEqual(["thr-123"])
-    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__get_thread", output: '{"error":"not found","threadId":"thr-fake"}' })).toEqual([])
-    expect(threadIdsIn({ name: "mcp__claude_ai_Gmail__get_thread", output: "Error: Requested entity was not found." })).toEqual([])
-  })
 })
 
 describe("systemPrompt", () => {

@@ -19,7 +19,8 @@ import {
   type AgentTrigger,
   type DB,
 } from "@orbit/db"
-import { runClaudeAgent, type AgentRunResult, type ToolEvent } from "@orbit/llm"
+import { runClaudeAgent, type AgentRunResult } from "@orbit/llm"
+import { threadIdsIn } from "@orbit/llm/gmail"
 import { encodeClaudeProjectDir } from "./roots.ts"
 import { briefingJsonSchema, type ValidBriefing } from "./schema.ts"
 import { factsOutput, GMAIL_CITE_PREFIX, lanesOutput, systemPrompt, trafficOutput, userPrompt } from "./prompt.ts"
@@ -347,50 +348,6 @@ function readTraffic(db: DB, ventureId: string): Traffic | null {
     // A snapshot that does not parse costs the pages, not the series.
   }
   return { ...compareTraffic(days, pages, end), end, days }
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return undefined
-  }
-}
-
-const THREAD_KEY = /^thread_?id$/i
-
-/**
- * Gmail thread ids a recorded call's OUTPUT returned: threadId / thread_id fields, the
- * ids of a search's `threads` list, and a fetched thread's own id. Only output that
- * parses as JSON counts, and an output carrying an `error` field counts for nothing: an
- * id the model merely asked for (a get_thread on an invented id) or text inside an email
- * ("thread id: x") must never make a thread look real. Verified against the connector's
- * real search_threads and get_thread output on 2026-10-27.
- */
-export function threadIdsIn(e: Pick<ToolEvent, "name" | "output">): string[] {
-  const output = parseJson(e.output)
-  if (output === null || typeof output !== "object" || Array.isArray(output)) return []
-  if ("error" in output) return []
-  const found = new Set<string>()
-  const walk = (v: unknown, depth: number) => {
-    if (depth > 8 || v === null || typeof v !== "object") return
-    if (Array.isArray(v)) {
-      for (const x of v) walk(x, depth + 1)
-      return
-    }
-    for (const [k, x] of Object.entries(v)) {
-      if (THREAD_KEY.test(k) && typeof x === "string" && x) found.add(x)
-      else if (k === "threads" && Array.isArray(x)) {
-        for (const t of x) if (t && typeof t === "object" && typeof (t as { id?: unknown }).id === "string") found.add((t as { id: string }).id)
-      }
-      walk(x, depth + 1)
-    }
-  }
-  const isThreadRead = e.name.endsWith("get_thread") || e.name === "gmail.thread"
-  const ownId = (output as { id?: unknown }).id
-  if (isThreadRead && typeof ownId === "string" && ownId) found.add(ownId)
-  walk(output, 0)
-  return [...found]
 }
 
 /**

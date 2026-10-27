@@ -272,6 +272,12 @@ describe("sourceRefs", () => {
     expect(ref!.label).toContain("Can we add the winter menu?")
   })
 
+  it("links a Gmail message read by its thread, not the message id", () => {
+    const out = JSON.stringify({ id: "aaaaaaaaaaaa", threadId: "bbbbbbbbbbbb", subject: "Hello", sender: "x@y.z" })
+    const [ref] = sourceRefs([src("m1", "Hello there")], obsMap([obsRow({ id: "m1", tool: "gmail.message", output: out })]))
+    expect(ref!.href).toBe("https://mail.google.com/mail/u/0/#all/bbbbbbbbbbbb")
+  })
+
   it("labels a file read path:line, with no link", () => {
     const [ref] = sourceRefs([src("r1", "Lane M16 complete, not deployed.")], OBS)
     expect(ref).toMatchObject({ label: "claude_docs/tasks/039-launch-e2e.md:3", href: null, verified: true })

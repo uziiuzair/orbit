@@ -1,6 +1,7 @@
 import type { ValidBriefing, ValidSource } from "@orbit/agent"
 import type { Lane, LaneGraph, LaneState, RepoFacts } from "@orbit/collectors"
 import type { ObservationRow } from "@orbit/db"
+import { threadSummaries, type GmailThread } from "@orbit/llm/gmail"
 import { age, daysSince } from "./orbit-layout.ts"
 
 /**
@@ -261,48 +262,9 @@ const THREAD_ID = /^[0-9a-f]{6,32}$/i
 export const gmailThreadUrl = (threadId: string): string | null =>
   THREAD_ID.test(threadId) ? `https://mail.google.com/mail/u/0/#all/${threadId}` : null
 
-interface ThreadSummary {
-  id: string
-  subject: string | null
-  from: string | null
-  last_at: string | null
-  /** The last message carries Gmail's SENT label: the founder had the last word. */
-  last_sent: boolean
-}
-
-function messageSummary(m: Record<string, unknown>) {
-  const labels = Array.isArray(m.labelIds) ? m.labelIds.filter((x): x is string => typeof x === "string") : []
-  return { subject: str(m.subject), from: str(m.sender) ?? str(m.from), date: str(m.date), sent: labels.includes("SENT") }
-}
-
-/**
- * The threads a recorded Gmail read returned, read from the connector's JSON
- * (verified against real get_thread and search_threads output on 2026-10-27).
- * Only the output counts, never the call's input: the model chose the input,
- * and a get_thread on an id it invented must not make a thread look real.
- * Output that does not parse, or carries an error, returns nothing.
- */
-export function gmailThreads(o: Pick<ObservationRow, "tool" | "output">): ThreadSummary[] {
-  if (!o.tool.startsWith("gmail.")) return []
-  const out = parseJson(o.output)
-  if (!isRecord(out) || "error" in out) return []
-  const summarise = (t: Record<string, unknown>): ThreadSummary | null => {
-    const id = str(t.id) ?? str(t.threadId)
-    if (!id) return null
-    const messages = (Array.isArray(t.messages) ? t.messages : []).filter(isRecord).map(messageSummary)
-    const first = messages[0]
-    const last = messages.at(-1)
-    return {
-      id,
-      subject: messages.find((m) => m.subject)?.subject ?? null,
-      from: first?.from ?? null,
-      last_at: [...messages].reverse().find((m) => m.date)?.date ?? null,
-      last_sent: last?.sent ?? false,
-    }
-  }
-  const list = o.tool === "gmail.search" ? (Array.isArray(out.threads) ? out.threads : []) : [out]
-  return list.filter(isRecord).map(summarise).filter((t): t is ThreadSummary => t !== null)
-}
+/** The threads a recorded Gmail observation returned, read by the one Gmail adapter. */
+const threadsOf = (o: Pick<ObservationRow, "tool" | "output">): GmailThread[] =>
+  o.tool.startsWith("gmail.") ? threadSummaries({ name: o.tool, output: o.output }) : []
 
 function inputOf(o: ObservationRow): Record<string, unknown> {
   const v = parseJson(o.input)
@@ -373,7 +335,8 @@ export function sourceRefs(sources: ValidSource[], obs: Map<string, ObservationR
       return ref(cmd, commandMark(args) ?? clipMark(cmd))
     }
     if (o.tool === "gmail.thread" || o.tool === "gmail.message") {
-      const t = gmailThreads({ tool: "gmail.thread", output: o.output })[0]
+      // A message read is keyed by its threadId in the adapter, so the link names the thread.
+      const t = threadsOf(o)[0]
       const subject = t?.subject ? noDash(t.subject) : null
       return ref(subject ? `email · ${subject}` : "email thread", subject ? `email · ${clipMark(subject, 28)}` : undefined, t ? gmailThreadUrl(t.id) : null)
     }
@@ -459,10 +422,15 @@ function senderName(from: string): string {
  * link built from the recorded thread id.
  */
 export function inboxItems(inbox: ValidBriefing["inbox"], obs: Map<string, ObservationRow>, now: Date): InboxItem[] {
-  const threads = new Map<string, ThreadSummary>()
+  const threads = new Map<string, GmailThread>()
   const rows = [...obs.values()].sort((a, b) => Number(a.tool === "gmail.thread") - Number(b.tool === "gmail.thread"))
   // Search listings first, so a full thread read (which has dates) overwrites them.
-  for (const o of rows) for (const t of gmailThreads(o)) threads.set(t.id, { ...threads.get(t.id), ...t })
+  for (const o of rows) {
+    for (const t of threadsOf(o)) {
+      const seen = threads.get(t.id)
+      threads.set(t.id, seen ? { ...t, subject: t.subject ?? seen.subject, from: t.from ?? seen.from, last_at: t.last_at ?? seen.last_at } : t)
+    }
+  }
   return inbox.map((item): InboxItem => {
     const t = threads.get(item.thread_id)
     const days = t?.last_at ? daysSince(t.last_at, now) : null
@@ -472,7 +440,7 @@ export function inboxItems(inbox: ValidBriefing["inbox"], obs: Map<string, Obser
       subject: t?.subject ? noDash(t.subject) : null,
       from: t?.from ? senderName(t.from) : null,
       age: days === null ? null : age(days),
-      unanswered_days: t && days !== null && !t.last_sent && !noReply && days >= 1 ? Math.floor(days) : null,
+      unanswered_days: t && days !== null && !t.sent && !noReply && days >= 1 ? Math.floor(days) : null,
       why: item.why,
       href: t ? gmailThreadUrl(t.id) : null,
       sources: sourceRefs(item.sources, obs),
