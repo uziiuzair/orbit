@@ -51,12 +51,13 @@ async function claudeChecks(): Promise<Check[]> {
 
 /**
  * How to rebuild the native module: npm built it for an install, pnpm for a checkout.
- * Orbit failing to find its own files means it is not a checkout either.
+ * Orbit failing to find its own files means it is not a checkout either. `from` is
+ * where packageRoot starts looking (tests).
  */
-export function rebuildHint(): string {
+export function rebuildHint(from?: string): string {
   let kind: "installed" | "checkout" = "installed"
   try {
-    kind = packageRoot().kind
+    kind = packageRoot(from).kind
   } catch {
     // keep the npm hint
   }

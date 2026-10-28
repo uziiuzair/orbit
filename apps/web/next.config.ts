@@ -10,6 +10,8 @@ const config: NextConfig = {
   outputFileTracingRoot: join(here, "..", ".."),
   transpilePackages: ["@orbit/agent", "@orbit/llm", "@orbit/db", "@orbit/attribute", "@orbit/collectors", "@orbit/daemon"],
   serverExternalPackages: ["better-sqlite3"],
+  // One tarball for every platform ships no sharp binary, so Next must never load it.
+  images: { unoptimized: true },
   poweredByHeader: false,
   devIndicators: false,
 }

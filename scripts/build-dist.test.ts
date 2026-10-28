@@ -11,6 +11,10 @@ const packages = [
   { name: "next", version: "15.5.28", dir: pnpmDir("next@15.5.28", "next") },
   { name: "@swc/helpers", version: "0.5.15", dir: pnpmDir("@swc+helpers@0.5.15", "@swc/helpers") },
   { name: "better-sqlite3", version: "13.0.3", dir: pnpmDir("better-sqlite3@13.0.3", "better-sqlite3") },
+  { name: "sharp", version: "0.35.5", dir: pnpmDir("sharp@0.35.5", "sharp") },
+  { name: "@img/sharp-darwin-arm64", version: "0.35.5", dir: pnpmDir("@img+sharp-darwin-arm64@0.35.5", "@img/sharp-darwin-arm64") },
+  { name: "@img/colour", version: "1.1.0", dir: pnpmDir("@img+colour@1.1.0", "@img/colour") },
+  { name: "typescript", version: "5.9.3", dir: pnpmDir("typescript@5.9.3", "typescript") },
 ]
 
 describe("planDist", () => {
@@ -27,7 +31,12 @@ describe("planDist", () => {
   })
 
   it("makes dist/web the standalone app folder, without its pnpm node_modules", () => {
-    expect(copyTo("/r/dist/web")).toEqual({ from: `${standalone}/apps/web`, to: "/r/dist/web", skip: ["node_modules"] })
+    expect(copyTo("/r/dist/web")).toEqual({ from: `${standalone}/apps/web`, to: "/r/dist/web", skip: ["node_modules", "package.json"] })
+  })
+
+  it("writes a stripped manifest for the server instead of the workspace one", () => {
+    expect(plan.manifest.path).toBe("/r/dist/web/package.json")
+    expect(JSON.parse(plan.manifest.content)).toEqual({ name: "orbit-web", private: true, type: "module" })
   })
 
   it("copies static and public beside server.js", () => {
@@ -43,7 +52,13 @@ describe("planDist", () => {
 
   it("prunes better-sqlite3 so the server resolves the package's own install", () => {
     expect(plan.copies.some((c) => c.to.includes("better-sqlite3") || c.from.includes("better-sqlite3"))).toBe(false)
-    expect(plan.prune).toEqual([{ under: "/r/dist/web", name: "better-sqlite3" }])
+    expect(plan.prune).toContainEqual({ under: "/r/dist/web", name: "better-sqlite3" })
+  })
+
+  it("ships no sharp, no @img binaries and no typescript", () => {
+    const shipped = plan.copies.map((c) => `${c.from} ${c.to}`).join("\n")
+    expect(shipped).not.toMatch(/sharp|@img|typescript/)
+    for (const name of ["sharp", "@img", "typescript"]) expect(plan.prune).toContainEqual({ under: "/r/dist/web", name })
   })
 
   it("refuses two versions of one package rather than pick one", () => {

@@ -10,8 +10,11 @@
 //
 // pnpm's standalone output links each package from node_modules/.pnpm; npm pack drops
 // symlinks, so the packages are copied flat into dist/web/node_modules instead.
-// better-sqlite3 is left out: the server then resolves it up the tree to the package's
-// own dependency, which npm builds for the user's platform.
+// One tarball serves every platform, so no native binary ships: better-sqlite3 is left
+// out (the server resolves it up the tree to the package's own dependency, which npm
+// builds for the user's platform), and so are sharp and its @img/* binaries (Next loads
+// them only for image optimisation, which next.config.ts turns off). typescript is left
+// out too: Next only needs it to check the setup at build and dev time.
 
 import { execFileSync } from "node:child_process"
 import { chmodSync, cpSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
@@ -19,6 +22,9 @@ import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const NATIVE = "better-sqlite3"
+/** Packages the standalone trace pulls in that dist/web must not ship. */
+const LEFT_OUT = [NATIVE, "sharp", "typescript", "@img"]
+const leftOut = (name) => LEFT_OUT.includes(name) || LEFT_OUT.some((s) => s.startsWith("@") && name.startsWith(`${s}/`))
 
 /**
  * The copies and deletions that build dist/, with no file system access.
@@ -26,7 +32,7 @@ const NATIVE = "better-sqlite3"
  *   `standalone` is apps/web/.next/standalone, `appDir` the app's folder inside it
  *   (apps/web, because outputFileTracingRoot is the repo root), `packages` what
  *   standalonePackages() found there.
- * @returns {{ bin: string, copies: { from: string, to: string, skip?: string[] }[], prune: { under: string, name: string }[] }}
+ * @returns {{ bin: string, copies: { from: string, to: string, skip?: string[] }[], prune: { under: string, name: string }[], manifest: { path: string, content: string } }}
  */
 export function planDist({ root, standalone, appDir, packages, hasPublic }) {
   const dist = join(root, "dist")
@@ -36,7 +42,8 @@ export function planDist({ root, standalone, appDir, packages, hasPublic }) {
   const copies = [
     { from: join(root, "packages", "db", "migrations"), to: join(dist, "migrations") },
     { from: join(root, "packages", "proxy", "src", "sandbox.sb"), to: join(dist, "sandbox.sb") },
-    { from: join(standalone, appDir), to: web, skip: ["node_modules"] },
+    // Its package.json is the workspace manifest; a stripped one is written instead.
+    { from: join(standalone, appDir), to: web, skip: ["node_modules", "package.json"] },
     { from: join(app, ".next", "static"), to: join(web, ".next", "static") },
   ]
   if (hasPublic) copies.push({ from: join(app, "public"), to: join(web, "public") })
@@ -44,14 +51,19 @@ export function planDist({ root, standalone, appDir, packages, hasPublic }) {
   /** @type {Map<string, string>} */
   const seen = new Map()
   for (const p of packages) {
-    if (p.name === NATIVE) continue
+    if (leftOut(p.name)) continue
     const had = seen.get(p.name)
     if (had === p.version) continue
+    // A flat node_modules holds one version per name. If this fires, nest the second
+    // version under the package that depends on it (dist/web/node_modules/<dependent>/
+    // node_modules/<name>) rather than pick one.
     if (had !== undefined) throw new Error(`the standalone server traces two versions of ${p.name} (${had}, ${p.version}); dist/web/node_modules can hold one`)
     seen.set(p.name, p.version)
     copies.push({ from: p.dir, to: join(web, "node_modules", ...p.name.split("/")) })
   }
-  return { bin: "dist/cli.js", copies, prune: [{ under: web, name: NATIVE }] }
+  // server.js is ESM; the manifest only has to say so.
+  const manifest = { path: join(web, "package.json"), content: JSON.stringify({ name: "orbit-web", private: true, type: "module" }, null, 2) + "\n" }
+  return { bin: "dist/cli.js", copies, prune: LEFT_OUT.map((name) => ({ under: web, name })), manifest }
 }
 
 /**
@@ -88,6 +100,17 @@ function symlinksUnder(dir) {
     const p = join(dir, e.name)
     if (e.isSymbolicLink()) out.push(p)
     else if (e.isDirectory()) out.push(...symlinksUnder(p))
+  }
+  return out
+}
+
+/** @param {string} dir @returns {string[]} */
+function nativeBinariesUnder(dir) {
+  const out = []
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name)
+    if (e.isDirectory()) out.push(...nativeBinariesUnder(p))
+    else if (e.name.endsWith(".node")) out.push(p)
   }
   return out
 }
@@ -148,9 +171,12 @@ async function main() {
     cpSync(from, to, { recursive: true, dereference: true, filter: (src) => !(dirname(src) === from && skip.includes(basename(src))) })
   }
   for (const { under, name } of plan.prune) pruneUnder(under, name)
+  writeFileSync(plan.manifest.path, plan.manifest.content)
 
   const links = symlinksUnder(dist)
   if (links.length) throw new Error(`dist/ must hold no symlinks (npm pack drops them):\n  ${links.join("\n  ")}`)
+  const natives = nativeBinariesUnder(dist)
+  if (natives.length) throw new Error(`dist/ must hold no native binaries (one tarball serves every platform):\n  ${natives.join("\n  ")}`)
   if (!existsSync(join(dist, "web", "server.js"))) throw new Error("dist/web/server.js is missing")
 
   const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
