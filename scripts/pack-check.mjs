@@ -3,25 +3,30 @@
 // Run `pnpm build:dist` first; this packs the dist/ that is there (no prepack rebuild).
 //
 //   1. the tarball holds only package.json, README.md, LICENSE and dist/**, and nothing
-//      that looks like a secret, an env file, agent state, a test or a fixture
+//      that looks like a secret, an env file, agent state, a test or a fixture; it has
+//      dist/THIRD_PARTY_NOTICES, and no file in it holds the builder's repo root or home
+//      folder (build-dist rewrites Next's absolute paths)
 //   2. `npm i -g --prefix <temp>` installs it; HOME is a temp folder for every command
 //   3. a stub `claude` on PATH answers `--version` and a logged-in `auth status`, and
 //      refuses anything else, so no model ever runs
-//   4. `orbit init`, `orbit add <temp git repo>`, `orbit doctor` (exit 0; off macOS the
-//      sandbox-exec check is the one failure allowed, the proxy sandbox is macOS only)
+//   4. `orbit --version` is package.json's (baked into the bundle), then `orbit init`,
+//      `orbit add <temp git repo>`, `orbit doctor` (exit 0, no FAIL line, on every OS)
+//   4b. doctor's installed rebuild hint, `npm rebuild --prefix <package> better-sqlite3`,
+//      rebuilds the package's own nested better-sqlite3
 //   5. no source-available licence in the installed production tree
 //   6. `orbit brief` fails at the stub, after writing the run's MCP config; the agent-tools
 //      server it names is spawned and must answer an MCP `initialize` (no tsx involved)
 //   7. `orbit start --foreground` on a free port; /, /ventures and /v/<id> answer 200, the
 //      venture page records its git facts through the web server's own migrating open(),
 //      and the server log has no missing file or module
+//   8. with ORBIT_PACK_OUT set, the checked tarball is copied there (the file to publish)
 
 import { execFileSync, spawn } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { createServer } from "node:net"
-import { tmpdir } from "node:os"
-import { delimiter, dirname, join, resolve } from "node:path"
+import { homedir, tmpdir } from "node:os"
+import { basename, delimiter, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const ALLOWED_FILES = (p) => ["package.json", "README.md", "LICENSE"].includes(p) || p.startsWith("dist/")
@@ -90,12 +95,39 @@ function packTarball() {
   const files = info.files.map((f) => f.path)
   const bad = files.filter((p) => !ALLOWED_FILES(p) || FORBIDDEN_FILES.test(p))
   if (bad.length) fail(`the tarball holds files outside the allowlist:\n  ${bad.join("\n  ")}`)
-  for (const need of ["package.json", "dist/cli.js", "dist/sandbox.sb", "dist/web/server.js"]) {
+  for (const need of ["package.json", "dist/cli.js", "dist/sandbox.sb", "dist/web/server.js", "dist/THIRD_PARTY_NOTICES"]) {
     if (!files.includes(need)) fail(`the tarball is missing ${need}`)
   }
   if (!files.some((p) => p.startsWith("dist/migrations/"))) fail("the tarball has no dist/migrations/")
   console.log(`${info.filename}: ${files.length} files, ${(info.size / 1e6).toFixed(1)} MB, all within the allowlist`)
-  return join(packDir, info.filename)
+  const tarball = join(packDir, info.filename)
+  noBuilderPaths(tarball)
+  return tarball
+}
+
+/** Unpack the tarball and fail if any file in it holds the repo root or the home folder. */
+function noBuilderPaths(tarball) {
+  const unpacked = join(tmp, "unpacked")
+  mkdirSync(unpacked)
+  must("tar", ["-xzf", tarball, "-C", unpacked], { env: process.env })
+  const needles = [...new Set([root, homedir()])].filter((n) => n.length > 1)
+  const leaks = []
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name)
+      if (e.isDirectory()) walk(p)
+      else {
+        const buf = readFileSync(p)
+        const hit = needles.find((n) => buf.includes(n))
+        if (hit) leaks.push(`${p.slice(unpacked.length + 1)} (holds ${hit})`)
+      }
+    }
+  }
+  walk(unpacked)
+  if (leaks.length) fail(`the tarball ships the builder's paths; rebuild with \`pnpm build:dist\`:\n  ${leaks.join("\n  ")}`)
+  const cli = readFileSync(join(unpacked, "package", "dist", "cli.js"), "utf8")
+  if (cli.includes("__ORBIT_VERSION__")) fail("dist/cli.js has no baked-in version (__ORBIT_VERSION__ was not defined)")
+  console.log("no file holds the repo root or the home folder; the version is baked into dist/cli.js")
 }
 
 function writeStubClaude() {
@@ -132,10 +164,20 @@ function doctor(orbit) {
   const r = run(orbit, ["doctor"])
   console.log(r.out.trimEnd())
   const failed = r.out.split("\n").filter((l) => l.startsWith("FAIL"))
-  const allowed = process.platform === "darwin" ? [] : failed.filter((l) => /\bsandbox-exec\b/.test(l))
-  const real = failed.filter((l) => !allowed.includes(l))
-  if (real.length || (r.code !== 0 && failed.length === 0)) fail(`orbit doctor failed (exit ${r.code})`)
-  if (allowed.length) console.log("(sandbox-exec is macOS only; allowed to fail here)")
+  if (failed.length || r.code !== 0) fail(`orbit doctor failed (exit ${r.code})`)
+}
+
+/** Doctor's installed-mode hint must reach the package's own nested better-sqlite3. */
+function rebuildHintWorks(pkg) {
+  step("doctor's rebuild hint")
+  const args = ["rebuild", "--prefix", pkg, "better-sqlite3"]
+  console.log(`npm ${args.join(" ")}`)
+  console.log(must("npm", args).trimEnd())
+  const binding = join(pkg, "node_modules", "better-sqlite3", "build", "Release", "better_sqlite3.node")
+  if (!existsSync(binding)) fail(`npm rebuild left no ${binding}`)
+  const Database = createRequire(join(pkg, "package.json"))("better-sqlite3")
+  new Database(":memory:").close()
+  console.log("rebuilt the nested better-sqlite3, and it loads")
 }
 
 /** The MCP config `orbit brief` wrote before calling claude, in ~/.orbit/out/<date>/. */
@@ -297,6 +339,12 @@ async function main() {
   writeStubClaude()
   makeRepo()
 
+  step("orbit --version")
+  const want = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version
+  const got = must(orbit, ["--version"]).trim()
+  console.log(got)
+  if (got !== want) fail(`orbit --version says ${got}, package.json says ${want}`)
+
   step("orbit init")
   console.log(must(orbit, ["init"]).trimEnd())
   step("orbit add")
@@ -305,6 +353,7 @@ async function main() {
   const venture = /as venture (\S+)/.exec(added)?.[1] ?? fail("orbit add did not name the venture it created")
 
   doctor(orbit)
+  rebuildHintWorks(pkg)
 
   step("licences of the installed production tree")
   console.log(must(process.execPath, [join(root, "scripts", "check-licenses.mjs"), pkg]).trimEnd())
@@ -316,6 +365,13 @@ async function main() {
   await agentTools(pkg)
 
   await serve(orbit, pkg, venture)
+  // The checked bytes, kept for publishing (CI uploads them as an artifact).
+  const keep = process.env.ORBIT_PACK_OUT
+  if (keep) {
+    mkdirSync(keep, { recursive: true })
+    copyFileSync(tarball, join(keep, basename(tarball)))
+    console.log(`kept the checked tarball: ${join(keep, basename(tarball))}`)
+  }
   console.log("\npack check PASS")
 }
 

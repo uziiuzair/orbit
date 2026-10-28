@@ -22,8 +22,8 @@ jobs:
       # D10: no source-available licences anywhere in the production tree.
       - run: pnpm -r licenses list --prod --json | node scripts/check-licenses.mjs
 
-  # docs/06: the tarball installs clean and runs. The proxy sandbox is macOS only, so on
-  # ubuntu the pack check lets doctor's sandbox-exec line fail and nothing else.
+  # docs/06: the tarball installs clean and runs, and doctor passes, on both OSes. The
+  # macOS job uploads the tarball it checked: that file is the one to publish.
   pack:
     strategy:
       fail-fast: false
@@ -40,3 +40,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:dist
       - run: node scripts/pack-check.mjs
+        env:
+          ORBIT_PACK_OUT: ${{ runner.temp }}/orbit-pack
+      - if: matrix.os == 'macos-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: orbit-tarball
+          path: ${{ runner.temp }}/orbit-pack/*.tgz
+          if-no-files-found: error

@@ -7,6 +7,13 @@
 //   dist/sandbox.sb    packages/proxy/src/sandbox.sb
 //   dist/web/          the standalone app folder: server.js, .next/, .next/static, public/
 //   dist/web/node_modules/  the standalone tree's packages, flattened, no symlinks
+//   dist/THIRD_PARTY_NOTICES  name, version, licence and licence text of each package
+//                             bundled into dist/cli.js (dist/web/node_modules keeps its own)
+//
+// Next writes the builder's absolute repo path into server.js, its manifests and chunks
+// (module ids, error messages, outputFileTracingRoot). Every copy of it in dist/ is
+// rewritten to NEUTRAL_ROOT, the same string everywhere so the ids still match; the
+// pack check fails if any shipped file still holds the repo root or the home folder.
 //
 // pnpm's standalone output links each package from node_modules/.pnpm; npm pack drops
 // symlinks, so the packages are copied flat into dist/web/node_modules instead.
@@ -22,6 +29,8 @@ import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const NATIVE = "better-sqlite3"
+/** What the builder's repo root becomes inside dist/. It exists nowhere; nothing resolves it. */
+export const NEUTRAL_ROOT = "/orbit-build"
 /** Packages the standalone trace pulls in that dist/web must not ship. */
 const LEFT_OUT = [NATIVE, "sharp", "typescript", "@img"]
 const leftOut = (name) => LEFT_OUT.includes(name) || LEFT_OUT.some((s) => s.startsWith("@") && name.startsWith(`${s}/`))
@@ -125,6 +134,74 @@ function pruneUnder(dir, name) {
   }
 }
 
+/**
+ * Each npm package folder an esbuild metafile's inputs came from, relative to the build's
+ * working directory, once. Workspace sources (packages/*) are not packages and are skipped.
+ * @param {string[]} inputs metafile input paths, e.g. node_modules/.pnpm/x@1/node_modules/x/index.js
+ * @returns {string[]}
+ */
+export function bundledPackageDirs(inputs) {
+  const dirs = new Set()
+  for (const input of inputs) {
+    const at = input.lastIndexOf("node_modules/")
+    if (at === -1) continue
+    const rest = input.slice(at + "node_modules/".length).split("/")
+    const take = rest[0]?.startsWith("@") ? 2 : 1
+    if (rest.length <= take) continue
+    dirs.add(input.slice(0, at) + "node_modules/" + rest.slice(0, take).join("/"))
+  }
+  return [...dirs]
+}
+
+/**
+ * The THIRD_PARTY_NOTICES text: one section per package, sorted by name, with its licence
+ * text when the package ships one.
+ * @param {{ name: string, version: string, license: string, text: string | null }[]} pkgs
+ */
+export function renderNotices(pkgs) {
+  const sorted = [...pkgs].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version))
+  const head = "Orbit's dist/cli.js bundles the packages below. Each is listed with its version, licence and, where the package ships one, its licence text.\n"
+  const sections = sorted.map((p) => {
+    const body = p.text ? p.text.trimEnd() : "(no licence file in the package; licence from its package.json)"
+    return `${"=".repeat(72)}\n${p.name}@${p.version}\nLicense: ${p.license}\n\n${body}\n`
+  })
+  return [head, ...sections].join("\n")
+}
+
+/** @param {string} dir */
+function licenceText(dir) {
+  const files = readdirSync(dir).filter((n) => /^(licen[cs]e|copying|notice)/i.test(n)).sort()
+  if (!files.length) return null
+  return files.map((n) => readFileSync(join(dir, n), "utf8").trimEnd()).join("\n\n")
+}
+
+/**
+ * Every occurrence of `root` in `text` replaced by NEUTRAL_ROOT. A longer path that merely
+ * starts with root's characters (root + "-old") is left alone.
+ * @param {string} text @param {string} root
+ */
+export function scrubRoot(text, root) {
+  const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return text.replace(new RegExp(`${escaped}(?![\\w.-])`, "g"), NEUTRAL_ROOT)
+}
+
+/** Rewrite `root` in every text file under `dir`; returns the files changed. @param {string} dir @param {string} root */
+function scrubTree(dir, root) {
+  const changed = []
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name)
+    if (e.isDirectory()) {
+      changed.push(...scrubTree(p, root))
+      continue
+    }
+    const buf = readFileSync(p)
+    if (buf.includes(0) || !buf.includes(root)) continue
+    writeFileSync(p, scrubRoot(buf.toString("utf8"), root))
+    changed.push(p)
+  }
+  return changed
+}
+
 function gitSha(root) {
   try {
     return execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim()
@@ -140,9 +217,10 @@ async function main() {
 
   execFileSync("pnpm", ["--filter", "@orbit/web", "build"], { cwd: root, stdio: "inherit" })
 
+  const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
   const { build } = await import("esbuild")
   const cli = join(dist, "cli.js")
-  await build({
+  const { metafile } = await build({
     entryPoints: [join(root, "packages", "cli", "src", "cli.ts")],
     outfile: cli,
     bundle: true,
@@ -150,6 +228,10 @@ async function main() {
     format: "esm",
     target: "node22",
     external: [NATIVE],
+    absWorkingDir: root,
+    metafile: true,
+    // `orbit --version`; a checkout reads package.json instead (packages/cli/src/version.ts).
+    define: { __ORBIT_VERSION__: JSON.stringify(version) },
     // Bundled CommonJS dependencies call require(); ESM output has none of its own.
     banner: { js: 'import { createRequire as __orbitCreateRequire } from "node:module";\nconst require = __orbitCreateRequire(import.meta.url);' },
     logLevel: "warning",
@@ -158,6 +240,14 @@ async function main() {
   const body = readFileSync(cli, "utf8").replace(/^(#![^\n]*\n)+/, "")
   writeFileSync(cli, `#!/usr/bin/env node\n${body}`)
   chmodSync(cli, 0o755)
+
+  const notices = bundledPackageDirs(Object.keys(metafile.inputs)).map((rel) => {
+    const dir = join(root, rel)
+    const m = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"))
+    const license = typeof m.license === "string" ? m.license : (m.license?.type ?? "UNKNOWN")
+    return { name: m.name, version: String(m.version), license, text: licenceText(dir) }
+  })
+  writeFileSync(join(dist, "THIRD_PARTY_NOTICES"), renderNotices(notices))
 
   const standalone = join(root, "apps", "web", ".next", "standalone")
   const plan = planDist({
@@ -172,6 +262,10 @@ async function main() {
   }
   for (const { under, name } of plan.prune) pruneUnder(under, name)
   writeFileSync(plan.manifest.path, plan.manifest.content)
+  // The checkout's daemon runs `next start` when apps/web/.next/BUILD_ID exists; leaving
+  // it would switch `pnpm orbit start --foreground` away from `next dev` after a release build.
+  rmSync(join(root, "apps", "web", ".next", "BUILD_ID"), { force: true })
+  const scrubbed = scrubTree(dist, root)
 
   const links = symlinksUnder(dist)
   if (links.length) throw new Error(`dist/ must hold no symlinks (npm pack drops them):\n  ${links.join("\n  ")}`)
@@ -179,9 +273,8 @@ async function main() {
   if (natives.length) throw new Error(`dist/ must hold no native binaries (one tarball serves every platform):\n  ${natives.join("\n  ")}`)
   if (!existsSync(join(dist, "web", "server.js"))) throw new Error("dist/web/server.js is missing")
 
-  const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
   writeFileSync(join(dist, "BUILD_INFO.json"), JSON.stringify({ version, sha: gitSha(root), date: new Date().toISOString() }, null, 2) + "\n")
-  console.log(`dist/ ready: ${plan.bin}, ${plan.copies.length} copies`)
+  console.log(`dist/ ready: ${plan.bin}, ${plan.copies.length} copies, ${notices.length} bundled packages in THIRD_PARTY_NOTICES, repo root rewritten in ${scrubbed.length} files`)
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

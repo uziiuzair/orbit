@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { planDist, standalonePackages } from "./build-dist.mjs"
+import { bundledPackageDirs, NEUTRAL_ROOT, planDist, renderNotices, scrubRoot, standalonePackages } from "./build-dist.mjs"
 
 const root = "/r"
 const standalone = "/r/apps/web/.next/standalone"
@@ -94,5 +94,58 @@ describe("standalonePackages", () => {
     symlinkSync(join(store, "react@19.3.1", "node_modules", "react"), join(store, "react-dom@19.3.1", "node_modules", "react"))
     const found = standalonePackages(base).map((p) => `${p.name}@${p.version}`).sort()
     expect(found).toEqual(["@swc/helpers@0.5.15", "react-dom@19.3.1", "react@19.3.1"])
+  })
+})
+
+describe("bundledPackageDirs", () => {
+  it("names each npm package once, scoped ones whole, and skips workspace sources", () => {
+    const inputs = [
+      "packages/cli/src/cli.ts",
+      "node_modules/.pnpm/commander@14.0.0/node_modules/commander/lib/command.js",
+      "node_modules/.pnpm/commander@14.0.0/node_modules/commander/index.js",
+      "node_modules/.pnpm/@modelcontextprotocol+sdk@1.20.0/node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js",
+      "node_modules/.pnpm/a@1.0.0/node_modules/a/node_modules/b/index.js",
+    ]
+    expect(bundledPackageDirs(inputs)).toEqual([
+      "node_modules/.pnpm/commander@14.0.0/node_modules/commander",
+      "node_modules/.pnpm/@modelcontextprotocol+sdk@1.20.0/node_modules/@modelcontextprotocol/sdk",
+      "node_modules/.pnpm/a@1.0.0/node_modules/a/node_modules/b",
+    ])
+  })
+})
+
+describe("renderNotices", () => {
+  it("lists each package sorted, with its licence and text", () => {
+    const text = renderNotices([
+      { name: "zod", version: "4.0.0", license: "MIT", text: "MIT License\n\nCopyright (c) Colin McDonnell\n" },
+      { name: "commander", version: "14.0.0", license: "MIT", text: null },
+    ])
+    expect(text.indexOf("commander@14.0.0")).toBeLessThan(text.indexOf("zod@4.0.0"))
+    expect(text).toContain("License: MIT\n\nMIT License\n\nCopyright (c) Colin McDonnell\n")
+    expect(text).toContain("(no licence file in the package; licence from its package.json)")
+  })
+})
+
+describe("scrubRoot", () => {
+  const repo = "/Users/someone/ooozzy/orbit"
+
+  it("rewrites every copy of the repo root, in paths and JSON alike", () => {
+    const text = `a.exports=d("${repo}/apps/web/app/page.tsx");{"outputFileTracingRoot":"${repo}","k":"${repo}/node_modules/x.js"}`
+    const out = scrubRoot(text, repo)
+    expect(out).not.toContain("/Users/someone")
+    expect(out).toBe(`a.exports=d("${NEUTRAL_ROOT}/apps/web/app/page.tsx");{"outputFileTracingRoot":"${NEUTRAL_ROOT}","k":"${NEUTRAL_ROOT}/node_modules/x.js"}`)
+  })
+
+  it("keeps the module ids consistent: the same path maps to the same string in every file", () => {
+    const id = `${repo}/node_modules/.pnpm/next@15/node_modules/next/dist/client/components/error.js`
+    expect(scrubRoot(`d("${id}")`, repo).slice(3, -2)).toBe(scrubRoot(`{"${id}":1}`, repo).slice(2, -4))
+  })
+
+  it("leaves a sibling path that only starts with the root's characters", () => {
+    expect(scrubRoot(`${repo}-old/x ${repo}.bak`, repo)).toBe(`${repo}-old/x ${repo}.bak`)
+  })
+
+  it("escapes regex characters in the root", () => {
+    expect(scrubRoot("/tmp/a+b (1)/x", "/tmp/a+b (1)")).toBe(`${NEUTRAL_ROOT}/x`)
   })
 })
