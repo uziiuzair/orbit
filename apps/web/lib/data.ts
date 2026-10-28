@@ -349,6 +349,8 @@ export interface IssueView {
     sentences: Record<string, string>
     /** The hand-off brief Fix would write now, for reading first; never written here. */
     brief: string | null
+    /** Folders where Fix first opens Claude Code once to accept trust, sending no brief. */
+    trustFirst: string[]
   }
   /** Median cost of recent Dig runs, null until there are three. */
   digCost: number | null
@@ -503,6 +505,7 @@ export function readIssue(ventureId: string, issueId: string): IssueView | null 
       repo: preview.repo,
       sentences,
       brief,
+      trustFirst: Object.entries(preview.places).flatMap(([folder, place]) => (place.trustFirst ? [folder] : [])),
     },
     digCost: median(costs),
     digFailure,

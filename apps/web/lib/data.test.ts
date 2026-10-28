@@ -231,6 +231,26 @@ describe("waiting items as issues", () => {
     expect(Object.keys(view.fixPlan.sentences).sort()).toEqual([join(home, "app"), second].sort())
   })
 
+  it("readIssue marks a Conduit fix in an untrusted folder as trust-first", () => {
+    readVenturePage("app")
+    const bin = join(home, "bin")
+    mkdirSync(bin)
+    writeFileSync(join(bin, "conduit"), "#!/bin/sh\n# conduit-cli-shim-v2\n")
+    // HOME is the setup file's temp home; this ~/.claude.json trusts nothing.
+    writeFileSync(join(process.env.HOME!, ".claude.json"), JSON.stringify({ projects: {} }))
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+    try {
+      const view = readIssue("app", "facts:app:app:no-remote")!
+      expect(view.fixPlan.target).toBe("conduit")
+      expect(view.fixPlan.trustFirst).toEqual([join(home, "app")])
+      expect(view.fixPlan.sentence).toMatch(/^Claude Code has not been trusted in app yet\./)
+    } finally {
+      process.env.PATH = path
+      rmSync(join(process.env.HOME!, ".claude.json"))
+    }
+  })
+
   it("readIssue still opens the panel when the Fix preview throws, and says so once", () => {
     readVenturePage("app")
     // A config.json that does not parse makes previewFix throw.

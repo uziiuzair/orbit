@@ -76,7 +76,7 @@ describe("planOpen", () => {
     expect(p.argv).toEqual([
       "osascript",
       "-e",
-      `tell application "Terminal" to do script "cd '/Users/u/orbit' && claude --worktree 'fix-push-main-000001' \\"$(cat '/Users/u/.orbit/handoffs/01X.md')\\"${FAIL_AS}"`,
+      `tell application "Terminal" to do script "cd '/Users/u/orbit' && git worktree add '.claude/worktrees/fix-push-main-000001' -b 'worktree-fix-push-main-000001' && cd '.claude/worktrees/fix-push-main-000001' && claude \\"$(cat '/Users/u/.orbit/handoffs/01X.md')\\"${FAIL_AS}"`,
       "-e",
       'tell application "Terminal" to activate',
     ])
@@ -97,7 +97,7 @@ describe("planOpen", () => {
         const p = planOpen({ mode, platform, shim: null, conduitAppInstalled: false, ...base })
         expect(p.target).toBe("copy")
         expect(p.argv).toBeNull()
-        expect(p.command).toBe(`cd '/Users/u/orbit' && claude --worktree 'fix-push-main-000001' "$(cat '/Users/u/.orbit/handoffs/01X.md')"${FAIL}`)
+        expect(p.command).toBe(`cd '/Users/u/orbit' && git worktree add '.claude/worktrees/fix-push-main-000001' -b 'worktree-fix-push-main-000001' && cd '.claude/worktrees/fix-push-main-000001' && claude "$(cat '/Users/u/.orbit/handoffs/01X.md')"${FAIL}`)
       }
     }
     // copy is copy even with a v2 shim on darwin
@@ -108,7 +108,7 @@ describe("planOpen", () => {
     const name = `Fix: "x" $(rm -rf ~) \`y\``
     const p = planOpen({ mode: "terminal", platform: "darwin", shim: null, conduitAppInstalled: false,
       repoPath: "/Users/u/my repo", cwd: "/Users/u/my repo", slug: "fix-a-000001", name, briefPath: "/Users/u/.orbit/handoffs/01X.md" })
-    expect(p.command).toBe(`cd '/Users/u/my repo' && claude --worktree 'fix-a-000001' "$(cat '/Users/u/.orbit/handoffs/01X.md')"${FAIL}`)
+    expect(p.command).toBe(`cd '/Users/u/my repo' && git worktree add '.claude/worktrees/fix-a-000001' -b 'worktree-fix-a-000001' && cd '.claude/worktrees/fix-a-000001' && claude "$(cat '/Users/u/.orbit/handoffs/01X.md')"${FAIL}`)
     expect(p.argv![2]).toContain(`cd '/Users/u/my repo'`)
     // the name never appears in the terminal command
     expect(p.argv!.join(" ")).not.toContain("rm -rf")
@@ -291,7 +291,7 @@ describe("startFixFor", () => {
     expect(r.target).toBe("terminal")
     expect(r.worktree).toMatch(/^fix-pick-a-payments-provider-[a-z0-9]{6}$/)
     expect(r.worktree!.endsWith(r.handoffId!.slice(-6).toLowerCase())).toBe(true)
-    expect(r.command).toBe(`cd '${api}' && claude --worktree '${r.worktree}' "$(cat '${join(dir, "orbit", "handoffs", `${r.handoffId}.md`)}')"${FAIL}`)
+    expect(r.command).toBe(`cd '${api}' && git worktree add '.claude/worktrees/${r.worktree}' -b 'worktree-${r.worktree}' && cd '.claude/worktrees/${r.worktree}' && claude "$(cat '${join(dir, "orbit", "handoffs", `${r.handoffId}.md`)}')"${FAIL}`)
     expect(s.calls.map((c) => c.cmd)).toEqual(["osascript"])
 
     const rows = issueHandoffs(db, id)
@@ -337,7 +337,7 @@ describe("startFixFor", () => {
     await expect(startFixFor(id, {}, linux)).rejects.toThrow("Pick a folder for this fix.")
     await expect(startFixFor(id, { repoPath: notes }, linux)).rejects.toThrow(/not one of App's folders/)
     const given = await startFixFor(id, { repoPath: app }, { ...linux, now })
-    expect(given.command.startsWith(`cd '${app}' && claude --worktree `)).toBe(true)
+    expect(given.command.startsWith(`cd '${app}' && git worktree add '.claude/worktrees/`)).toBe(true)
 
     // the only folder, and it is not a git repo: no worktree
     const solo = agentIssue("solo", null, "Write the launch post")
@@ -383,80 +383,128 @@ describe("startFixFor", () => {
     expect(existsSync(issueHandoffs(db, id)[0]!.brief_path)).toBe(true)
   })
 
-  it("a trusted folder opens the fix as before", async () => {
-    const id = agentIssue("app", "api")
-    const seen: string[] = []
-    const r = await startFixFor(id, {}, { ...linux, now, trusted: (cwd) => (seen.push(cwd), true) })
-    expect(seen).toEqual([api])
-    expect(r).toMatchObject({ outcome: "opened", target: "copy", repo: api })
-    expect(r.worktree).toMatch(/^fix-pick-a-payments-provider-/)
-    expect(issueHandoffs(db, id)).toHaveLength(1)
-  })
-
-  it("an untrusted folder gets a trust-first open, and no brief or hand-off is written", async () => {
-    const id = agentIssue("app", "api")
-    const handoffs = join(dir, "orbit", "handoffs")
-    const before = existsSync(handoffs) ? readdirSync(handoffs).length : 0
-    const untrusted = { trusted: () => false, now }
-
-    const copy = await startFixFor(id, {}, { ...linux, ...untrusted })
-    expect(copy).toEqual({ outcome: "trust-first", handoffId: null, target: "copy", command: `cd '${api}' && claude`, hint: null, worktree: null, repo: api })
-
-    const s = fakeSpawn([{ code: 0 }])
-    const term = await startFixFor(id, {}, { platform: "darwin", pathEnv: "", conduitAppInstalled: false, spawnFn: s.fn, ...untrusted })
-    expect(term).toMatchObject({ outcome: "trust-first", target: "terminal" })
-    expect(s.calls[0]!.args[1]).toBe(`tell application "Terminal" to do script "cd '${api}' && claude"`)
-
+  // A v2 Conduit shim on PATH, for the one target that is gated on trust.
+  const conduitShim = () => {
     const shimDir = join(dir, "bin")
     mkdirSync(shimDir, { recursive: true })
     writeFileSync(join(shimDir, "conduit"), "#!/bin/sh\n# conduit-cli-shim-v2\n")
-    const c = fakeSpawn([{ code: 0 }])
-    const cond = await startFixFor(id, {}, { platform: "darwin", pathEnv: shimDir, conduitAppInstalled: true, spawnFn: c.fn, ...untrusted })
-    expect(cond).toMatchObject({ outcome: "trust-first", target: "conduit" })
-    expect(c.calls[0]!.args).toEqual([api, "--agent", "claude", "--name", "Trust: api"])
+    return shimDir
+  }
 
-    expect(issueHandoffs(db, id)).toEqual([])
-    expect(existsSync(handoffs) ? readdirSync(handoffs).length : 0).toBe(before)
+  it("a trusted folder opens the fix in Conduit as before", async () => {
+    const id = agentIssue("app", "api")
+    const seen: string[] = []
+    const c = fakeSpawn([{ code: 0 }])
+    const r = await startFixFor(id, {}, { platform: "darwin", pathEnv: conduitShim(), conduitAppInstalled: true, spawnFn: c.fn, now, trusted: (cwd) => (seen.push(cwd), true) })
+    expect(seen).toEqual([api])
+    expect(r).toMatchObject({ outcome: "opened", target: "conduit", repo: api })
+    expect(c.calls[0]!.args).toContain("--prompt-file")
+    expect(issueHandoffs(db, id)).toHaveLength(1)
   })
 
-  it("an untrusted folder needs no trust-first open when no worktree is made and Conduit is not used", async () => {
-    // A facts issue opens in place: plain claude shows the trust dialog itself.
-    const [id] = recordIssues(db, {
-      ventureId: "app",
-      now,
-      source: "facts",
-      facts: [{ id: "facts:app:api:push", origin: "facts", kind: "push", title: "Push main in api", context: "2 commits.", repo: "api", sources: [] }],
-      agent: null,
-    }).facts
-    const r = await startFixFor(id!, {}, { ...linux, now, trusted: () => false })
-    expect(r.outcome).toBe("opened")
+  it("an untrusted folder gets a trust-first open only for Conduit, and no brief or hand-off for it", async () => {
+    const id = agentIssue("app", "api")
+    const handoffs = join(dir, "orbit", "handoffs")
+    const count = () => (existsSync(handoffs) ? readdirSync(handoffs).length : 0)
+    const untrusted = { trusted: () => false, now }
+
+    // Terminal and copy run plain claude, which asks for trust itself: never trust-first.
+    const copy = await startFixFor(id, {}, { ...linux, ...untrusted })
+    expect(copy.outcome).toBe("opened")
+    const s = fakeSpawn([{ code: 0 }])
+    const term = await startFixFor(id, {}, { platform: "darwin", pathEnv: "", conduitAppInstalled: false, spawnFn: s.fn, ...untrusted })
+    expect(term).toMatchObject({ outcome: "opened", target: "terminal" })
+    expect(issueHandoffs(db, id)).toHaveLength(2)
+
+    const before = count()
+    const c = fakeSpawn([{ code: 0 }])
+    const cond = await startFixFor(id, {}, { platform: "darwin", pathEnv: conduitShim(), conduitAppInstalled: true, spawnFn: c.fn, ...untrusted })
+    expect(cond).toEqual({ outcome: "trust-first", handoffId: null, target: "conduit", command: `cd '${api}' && claude`, hint: null, worktree: null, repo: api })
+    expect(c.calls[0]!.args).toEqual([api, "--agent", "claude", "--name", "Trust: api"])
+    expect(issueHandoffs(db, id)).toHaveLength(2)
+    expect(count()).toBe(before)
+  })
+
+  it("a Conduit trust-first open that fails falls back to plain claude in Terminal", async () => {
+    const id = agentIssue("app", "api")
+    const c = fakeSpawn([{ code: 2, stderr: "Conduit is not running" }, { code: 0 }])
+    const r = await startFixFor(id, {}, { platform: "darwin", pathEnv: conduitShim(), conduitAppInstalled: true, spawnFn: c.fn, now, trusted: () => false })
+    expect(r).toMatchObject({ outcome: "trust-first", target: "terminal", command: `cd '${api}' && claude` })
+    expect(issueHandoffs(db, id)).toEqual([])
   })
 
   it("an unparseable ~/.claude.json counts as trusted", async () => {
     writeFileSync(join(dir, "home", ".claude.json"), "{ not json")
     try {
-      const r = await startFixFor(agentIssue("app", "api"), {}, { ...linux, now })
+      const c = fakeSpawn([{ code: 0 }])
+      const r = await startFixFor(agentIssue("app", "api"), {}, { platform: "darwin", pathEnv: conduitShim(), conduitAppInstalled: true, spawnFn: c.fn, now })
       expect(r.outcome).toBe("opened")
     } finally {
       rmSync(join(dir, "home", ".claude.json"))
     }
   })
 
-  it("a ~/.claude.json that does not mark the folder trusted gives a trust-first open", async () => {
+  it("a ~/.claude.json that does not mark the folder trusted gives a Conduit trust-first open", async () => {
     writeFileSync(join(dir, "home", ".claude.json"), JSON.stringify({ projects: { [app]: { hasTrustDialogAccepted: true } } }))
     try {
-      expect((await startFixFor(agentIssue("app", "api"), {}, { ...linux, now })).outcome).toBe("trust-first")
-      expect((await startFixFor(agentIssue("app", "app"), {}, { ...linux, now })).outcome).toBe("opened")
+      const deps = () => ({ platform: "darwin" as const, pathEnv: conduitShim(), conduitAppInstalled: true, spawnFn: fakeSpawn([{ code: 0 }]).fn, now })
+      expect((await startFixFor(agentIssue("app", "api"), {}, deps())).outcome).toBe("trust-first")
+      expect((await startFixFor(agentIssue("app", "app"), {}, deps())).outcome).toBe("opened")
     } finally {
       rmSync(join(dir, "home", ".claude.json"))
     }
   })
 
-  it("previews a trust-first open per folder", () => {
+  it("previews a trust-first open per folder, for Conduit only", () => {
     const id = agentIssue("app", "api")
-    const preview = previewFix(getIssue(db, id)!, loadVentures().find((v) => v.id === "app")!, { ...linux, now, trusted: (cwd) => cwd !== api })
-    expect(preview.places[api]).toEqual({ kind: "new-worktree", repo: "api", trustFirst: true })
-    expect(preview.places[app]).toEqual({ kind: "new-worktree", repo: "app" })
+    const venture = loadVentures().find((v) => v.id === "app")!
+    const trusted = (cwd: string) => cwd !== api
+    const viaConduit = previewFix(getIssue(db, id)!, venture, { platform: "darwin", pathEnv: conduitShim(), conduitAppInstalled: true, now, trusted })
+    expect(viaConduit.places[api]).toEqual({ kind: "new-worktree", repo: "api", trustFirst: true })
+    expect(viaConduit.places[app]).toEqual({ kind: "new-worktree", repo: "app" })
+    const viaCopy = previewFix(getIssue(db, id)!, venture, { ...linux, now, trusted })
+    expect(viaCopy.places[api]).toEqual({ kind: "new-worktree", repo: "api" })
+  })
+
+  it("the copy command makes the worktree with git and starts claude in it with the brief", async () => {
+    // A repo and a brief whose paths carry spaces and quotes, and a fake claude that records its argument.
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "orbit-wt-")))
+    try {
+      const repo = join(d, `my "odd" repo's`)
+      mkdirSync(repo)
+      git(repo, "init", "-q", "-b", "main")
+      writeFileSync(join(repo, "README.md"), "hi\n")
+      git(repo, "add", ".")
+      git(repo, "commit", "-q", "-m", "init")
+      const brief = join(d, `brief "1" it's.md`)
+      writeFileSync(brief, `Fix it: "now" and $(not run) 'please'`)
+      const bin = join(d, "bin")
+      mkdirSync(bin)
+      writeFileSync(join(bin, "claude"), `#!/bin/sh\npwd > "${join(d, "pwd.txt")}"\nprintf '%s' "$1" > "${join(d, "arg.txt")}"\n`)
+      execFileSync("chmod", ["+x", join(bin, "claude")])
+      const slug = "fix-odd-000001"
+      const p = planOpen({ mode: "copy", platform: "linux", shim: null, conduitAppInstalled: false, repoPath: repo, cwd: repo, slug, name: "x", briefPath: brief })
+      expect(p.command).toBe(
+        `cd '${d}/my "odd" repo'\\''s' && git worktree add '.claude/worktrees/${slug}' -b 'worktree-${slug}' && cd '.claude/worktrees/${slug}' && claude "$(cat '${d}/brief "1" it'\\''s.md')"${FAIL}`,
+      )
+      const out = execFileSync("/bin/sh", ["-c", p.command], {
+        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: process.env.HOME!, GIT_CONFIG_NOSYSTEM: "1" },
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+      expect(out).not.toContain("Orbit:")
+      const wtPath = join(repo, ".claude", "worktrees", slug)
+      expect(realpathSync(readFileSync(join(d, "pwd.txt"), "utf8").trim())).toBe(realpathSync(wtPath))
+      expect(readFileSync(join(d, "arg.txt"), "utf8")).toBe(`Fix it: "now" and $(not run) 'please'`)
+      expect(git(repo, "branch", "--list", `worktree-${slug}`).toString()).toContain(`worktree-${slug}`)
+      expect(git(repo, "worktree", "list").toString()).toContain(wtPath)
+
+      // A second run finds the worktree there: git refuses and Orbit's line explains.
+      const again = execFileSync("/bin/sh", ["-c", `${p.command} 2>/dev/null`], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: process.env.HOME! }, encoding: "utf8" })
+      expect(again).toBe("Orbit: Claude Code could not start the fix session; see the message above.\n")
+    } finally {
+      rmSync(d, { recursive: true, force: true })
+    }
   })
 
   it("names the Conduit session with the title capped at 200 characters", async () => {

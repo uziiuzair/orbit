@@ -90,10 +90,16 @@ export function planOpen(input: {
 }): OpenPlan {
   const { mode, platform, shim, cwd, slug, name, briefPath } = input
   const trustFirst = input.trustFirst === true
-  // The brief's text never enters the command, only its path.
+  // The brief's text never enters the command, only its path. A fresh worktree is made
+  // with git in the founder's shell, at the path and branch `claude --worktree` would
+  // use: a WorktreeCreate hook can break `claude --worktree`, and it refuses folders
+  // Claude Code was never trusted in, while plain claude shows the trust dialog itself.
+  const start = `claude "$(cat ${q(briefPath)})" || ${FAILED_ECHO}`
   const command = trustFirst
     ? `cd ${q(cwd)} && claude`
-    : `cd ${q(cwd)} && claude ${slug ? `--worktree ${q(slug)} ` : ""}"$(cat ${q(briefPath)})" || ${FAILED_ECHO}`
+    : slug
+      ? `cd ${q(input.repoPath)} && git worktree add ${q(`.claude/worktrees/${slug}`)} -b ${q(`worktree-${slug}`)} && cd ${q(`.claude/worktrees/${slug}`)} && ${start}`
+      : `cd ${q(cwd)} && ${start}`
   const wantsConduit = mode === "auto" || mode === "conduit"
 
   if (wantsConduit && shim?.version === "v2") {
@@ -186,12 +192,13 @@ export interface FixDeps {
 }
 
 /**
- * Whether a Fix must open plain `claude` first: Claude Code is not trusted in cwd and
- * the session would start with `--worktree` (a fresh worktree, or Conduit, which
- * starts claude itself), which Claude Code refuses before the trust dialog.
+ * Whether a Fix must open plain `claude` first: only for Conduit, which starts claude
+ * itself (with `--worktree` and a prompt file) and so never shows the trust dialog,
+ * in a folder Claude Code has not been trusted in. Terminal and copy run plain claude,
+ * which asks for trust itself and continues.
  */
-function needsTrust(cwd: string, worktree: boolean, target: OpenTarget, deps: FixDeps): boolean {
-  if (!worktree && target !== "conduit") return false
+function needsTrust(cwd: string, target: OpenTarget, deps: FixDeps): boolean {
+  if (target !== "conduit") return false
   return !(deps.trusted ?? ((c: string) => claudeTrusted(c)))(cwd)
 }
 
@@ -289,15 +296,13 @@ export function previewFix(issue: IssueRow, venture: VentureConfig, deps: FixDep
     const name = basename(f)
     let place: FixPlace
     let cwd = f
-    let worktree = false
     if (issue.origin === "facts") {
       cwd = factsCwd(issue, venture, f, now)
       place = cwd === f ? { kind: "main", repo: name } : { kind: "worktree", repo: name, worktree: basename(cwd) }
     } else {
-      worktree = existsSync(join(f, ".git"))
-      place = worktree ? { kind: "new-worktree", repo: name } : { kind: "folder", repo: name }
+      place = existsSync(join(f, ".git")) ? { kind: "new-worktree", repo: name } : { kind: "folder", repo: name }
     }
-    places[f] = needsTrust(cwd, worktree, plan.target, deps) ? { ...place, trustFirst: true } : place
+    places[f] = needsTrust(cwd, plan.target, deps) ? { ...place, trustFirst: true } : place
   }
   return { target: plan.target, hint: plan.hint, folders, repo, places }
 }
@@ -344,10 +349,10 @@ export async function startFixFor(issueId: string, opts: { repoPath?: string }, 
       conduitAppInstalled: deps.conduitAppInstalled ?? conduitApp(),
     }
 
-    // Claude Code refuses --worktree in a folder it was never trusted in: open plain
-    // claude there first, and write no brief and no hand-off for it.
+    // Conduit's claude --worktree is refused in a folder Claude Code was never trusted
+    // in: open plain claude there first, and write no brief and no hand-off for it.
     const target = planOpen({ ...opener, platform, repoPath: repo, cwd, slug: null, name: "", briefPath: "" }).target
-    if (needsTrust(cwd, worktree, target, deps)) {
+    if (needsTrust(cwd, target, deps)) {
       const base = { platform, repoPath: repo, cwd, slug: null, name: "", briefPath: "", trustFirst: true }
       const plan = await openWithFallback(base, planOpen({ ...base, ...opener }), deps.spawnFn)
       return { outcome: "trust-first", handoffId: null, target: plan.target, command: plan.command, hint: plan.hint, worktree: null, repo }

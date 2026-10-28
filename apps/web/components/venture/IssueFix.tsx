@@ -72,6 +72,9 @@ export default function IssueFix({
   const asked = outcome !== null && "code" in outcome && outcome.code === "pick-folder"
   const picking = (plan.repo === null || asked) && folders.length > 1
   const shown = folder ?? (picking ? null : (folders[0] ?? null))
+  // A trust-first open sends no brief, so the brief is not offered for reading.
+  const trustFirst =
+    (outcome !== null && "result" in outcome && outcome.result.outcome === "trust-first") || (shown !== null && plan.trustFirst.includes(shown))
   // No folder yet: only a sentence the plan gives without one (a preview that failed) is shown.
   const sentence = shown ? (plan.sentences[shown] ?? plan.sentence) : plan.sentence || null
 
@@ -112,7 +115,7 @@ export default function IssueFix({
       )}
       {sentence && <p className="ip-prose">{sentence}</p>}
       {plan.hint && <p className="ip-quiet">{plan.hint}</p>}
-      {plan.brief && (
+      {plan.brief && !trustFirst && (
         <details className="ip-brief">
           <summary>Read the hand-off brief first</summary>
           <pre>{plan.brief}</pre>
