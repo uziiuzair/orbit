@@ -1,0 +1,13 @@
+{
+  "headline": { "text": "", "hot": "", "waiting_count": 0, "sources": [] },
+  "paragraph": [],
+  "waiting_on_you": [],
+  "lanes": [],
+  "inbox": [],
+  "left_off": {
+    "did": { "text": "You shipped the pricing page.", "sources": [{ "observation_id": "01JBR0000000000000000FAKE1", "quote": "shipped the pricing page" }] },
+    "next": { "text": "Send the signed term sheet.", "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "Can you send the signed term sheet by Friday?" }] }
+  },
+  "traffic": null,
+  "grouping_suggestions": []
+}

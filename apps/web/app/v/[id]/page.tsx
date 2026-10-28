@@ -3,7 +3,7 @@ import { notFound } from "next/navigation"
 import BriefStatus from "../../../components/venture/BriefStatus"
 import Inbox from "../../../components/venture/Inbox"
 import LaneMap from "../../../components/venture/LaneMap"
-import Source from "../../../components/venture/Source"
+import { SourceList } from "../../../components/venture/Source"
 import Traffic from "../../../components/venture/Traffic"
 import Waiting from "../../../components/venture/Waiting"
 import VenturesError from "../../../components/ventures/VenturesError"
@@ -34,8 +34,9 @@ function briefSentence(text: string, hot: string): Sentence | null {
 }
 
 /**
- * The venture page: the agent's sentence and paragraph, what waits on the
- * founder, the lane map with each lane's story, then traffic and inbox. The
+ * The venture page: the agent's sentence, then three ruled panels. The
+ * briefing's paragraph beside traffic and inbox, the lane map with each lane's
+ * story, then what waits on the founder. The
  * briefing supplies words only; every link and label beside them is built by
  * code from what the run recorded, and everything the model wrote is rendered
  * as plain text. Until there is a briefing, every word is read off git, so the
@@ -108,32 +109,40 @@ export default async function VenturePage({ params }: { params: Promise<{ id: st
         {sentence.before}
         {sentence.hot && <em data-tone={hotTone}>{sentence.hot}</em>}
         {sentence.after}
-        {agentSentence && <Source sources={sourceRefs(brief!.valid.headline.sources, obs)} />}
       </h1>
-
-      {brief && brief.valid.paragraph.length > 0 ? (
-        <p className="v-brief">
-          {brief.valid.paragraph.map((p, i) => (
-            <span key={i} className="v-brief-sentence">
-              {p.text}
-              <Source sources={sourceRefs(p.sources, obs)} />{" "}
-            </span>
-          ))}
-        </p>
-      ) : (
-        !brief && (
-          <p className="v-preparing">
-            <i className="v-preparing-dot" data-still={!busy || undefined} aria-hidden />
-            {busy
-              ? "Preparing your briefing. Until it is ready, this page shows what git alone can tell."
-              : "No briefing yet. Until there is one, this page shows what git alone can tell."}
-          </p>
-        )
+      {agentSentence && (
+        <div className="v-lede-src">
+          <SourceList sources={sourceRefs(brief!.valid.headline.sources, obs)} />
+        </div>
       )}
 
-      <Waiting items={waiting} checked={hasRepo || brief !== null} repo={hasRepo} />
+      <div className="v-panel v-panel-brief" data-solo={!(traffic || inbox) || undefined}>
+        <div className="v-panel-main">
+          {brief && brief.valid.paragraph.length > 0 ? (
+            <>
+              <p className="v-brief">{brief.valid.paragraph.map((p) => p.text).join(" ")}</p>
+              <SourceList sources={brief.valid.paragraph.flatMap((p) => sourceRefs(p.sources, obs))} />
+            </>
+          ) : (
+            !brief && (
+              <p className="v-preparing">
+                <i className="v-preparing-dot" data-still={!busy || undefined} aria-hidden />
+                {busy
+                  ? "Preparing your briefing. Until it is ready, this page shows what git alone can tell."
+                  : "No briefing yet. Until there is one, this page shows what git alone can tell."}
+              </p>
+            )
+          )}
+        </div>
+        {(traffic || inbox) && (
+          <aside className="v-panel-side">
+            {traffic && <Traffic label={config?.domains[0] ?? v.name} traffic={traffic} agent={agentTraffic} />}
+            {inbox && <Inbox items={inbox} />}
+          </aside>
+        )}
+      </div>
 
-      <section className="v-section v-lanes" aria-labelledby="v-lanes-label">
+      <section className="v-panel v-section v-lanes" aria-labelledby="v-lanes-label">
         <h2 className="v-label" id="v-lanes-label">
           Lanes · last {days} {days === 1 ? "day" : "days"}
         </h2>
@@ -161,12 +170,9 @@ export default async function VenturePage({ params }: { params: Promise<{ id: st
         )}
       </section>
 
-      {(traffic || inbox) && (
-        <div className="v-foot">
-          {traffic && <Traffic label={config?.domains[0] ?? v.name} traffic={traffic} agent={agentTraffic} />}
-          {inbox && <Inbox items={inbox} />}
-        </div>
-      )}
+      <div className="v-panel">
+        <Waiting items={waiting} checked={hasRepo || brief !== null} repo={hasRepo} />
+      </div>
     </div>
   )
 }

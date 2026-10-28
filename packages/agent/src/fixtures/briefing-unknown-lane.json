@@ -7,6 +7,7 @@
     { "lane_id": "lane/made-up", "headline": "made-up, rewrote everything", "story": "A lane code never supplied.", "waiting": "needs your approval", "sources": [{ "observation_id": "01JBR00000000000000000LN01", "quote": "lane p2-studio merged" }] }
   ],
   "inbox": [],
+  "left_off": null,
   "traffic": null,
   "grouping_suggestions": []
 }

@@ -6,6 +6,7 @@ import {
   editVentures,
   loadVentures,
   moveFolder,
+  renameVenture,
   setGaProperties,
   setTracked,
   splitFolder,
@@ -15,7 +16,7 @@ import {
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { propertyName } from "@orbit/collectors"
-import { open, orbitHome } from "@orbit/db"
+import { open, orbitHome, syncVentures } from "@orbit/db"
 import { loadConfig } from "@orbit/daemon/config"
 import { reattributeVenture } from "@orbit/daemon/pipeline"
 import { groupingKey, readDismissed, readGaProperties } from "../../lib/data"
@@ -47,6 +48,22 @@ export async function setTrack(id: string, track: boolean): Promise<void> {
   if (!ventures().some((v) => v.id === id)) throw new Error(`unknown venture ${id}`)
   editVentures((text) => setTracked(text, id, track))
   if (track) await collectNow()
+  refresh()
+}
+
+/**
+ * Renames a venture in ventures.yml and in the database's copy, so every page shows the
+ * new name at once instead of after the next live tick. Nothing else changes.
+ */
+export async function renameAction(id: string, name: string): Promise<void> {
+  if (!ventures().some((v) => v.id === id)) throw new Error(`unknown venture ${id}`)
+  editVentures((text) => renameVenture(text, id, name))
+  const db = open()
+  try {
+    syncVentures(db, ventures())
+  } finally {
+    db.close()
+  }
   refresh()
 }
 

@@ -6,6 +6,7 @@
     "waiting_on_you": [],
     "lanes": [{ "lane_id": "app:lane-search", "headline": "Search box", "story": "Started three days ago.", "sources": [{ "observation_id": "{{LANES}}", "quote": "\"id\": \"app:lane-search\"" }] }],
     "inbox": [],
+    "left_off": null,
     "traffic": null,
     "grouping_suggestions": []
   }

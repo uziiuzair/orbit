@@ -128,3 +128,52 @@ describe("activityRibbons", () => {
     ])
   })
 })
+
+describe("lastWorkingDay", () => {
+  const setup = (events: Array<[string, string]>) => {
+    const db = open(":memory:")
+    ingestEvents(db, events.map(([v, ts], i) => ({ ...commit(`${v}${i}`, ts), source: `git://~/r/${v}` })))
+    for (const e of unattributedEvents(db)) {
+      attribute(db, { event_id: e.event_id, venture_id: e.source.slice("git://~/r/".length), confidence: 1, method: "rule:path", rule_id: null })
+    }
+    return db
+  }
+
+  it("finds the newest day before today in the founder's zone, ventures most recent first", async () => {
+    const { lastWorkingDay } = await import("./orbit.ts")
+    // 17:00 on 27 Oct in Karachi (UTC+5).
+    const now = new Date("2026-10-27T12:00:00Z")
+    const db = setup([
+      ["orbit", "2026-10-27T04:00:00Z"], // today in Karachi: ignored
+      ["presence", "2026-10-26T18:30:00Z"], // 23:30 on the 26th in Karachi, still the 26th
+      ["founderopedia", "2026-10-26T12:00:00Z"],
+      ["presence", "2026-10-25T20:00:00Z"], // 01:00 on the 26th in Karachi
+      ["arlo", "2026-10-25T18:00:00Z"], // 23:00 on the 25th: an older day
+      ["unknown", "2026-10-26T10:00:00Z"],
+    ])
+    expect(lastWorkingDay(db, { now, timeZone: "Asia/Karachi" })).toEqual({
+      date: "2026-10-26",
+      ventures: [
+        { id: "presence", first_ts: "2026-10-25T20:00:00Z", last_ts: "2026-10-26T18:30:00Z", events: 2 },
+        { id: "founderopedia", first_ts: "2026-10-26T12:00:00Z", last_ts: "2026-10-26T12:00:00Z", events: 1 },
+      ],
+    })
+  })
+
+  it("skips back over idle days, honours the venture filter, and is null with nothing to show", async () => {
+    const { lastWorkingDay } = await import("./orbit.ts")
+    const now = new Date("2026-10-27T12:00:00Z")
+    const db = setup([
+      ["presence", "2026-10-23T09:00:00Z"],
+      ["arlo", "2026-10-22T09:00:00Z"],
+      ["orbit", "2026-10-28T09:00:00Z"], // stamped in the future: counts as today
+    ])
+    expect(lastWorkingDay(db, { now, timeZone: "UTC" })?.date).toBe("2026-10-23")
+    expect(lastWorkingDay(db, { now, timeZone: "UTC", ventureIds: ["arlo"] })).toEqual({
+      date: "2026-10-22",
+      ventures: [{ id: "arlo", first_ts: "2026-10-22T09:00:00Z", last_ts: "2026-10-22T09:00:00Z", events: 1 }],
+    })
+    expect(lastWorkingDay(db, { now, timeZone: "UTC", ventureIds: ["orbit"] })).toBeNull()
+    expect(lastWorkingDay(db, { now, timeZone: "UTC", lookbackDays: 2 })).toBeNull()
+  })
+})

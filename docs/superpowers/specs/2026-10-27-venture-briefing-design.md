@@ -154,6 +154,7 @@ The briefing JSON references observation ids, never free-form sources. Schema sh
 - `waiting_on_you`: `[{ title, context, kind (decide | approve | push | reply | risk), sources[] }]`
 - `lanes`: `[{ lane_id, headline, story, waiting?, sources[] }]` where `lane_id` must be one code supplied
 - `inbox`: `[{ thread_id, why, sources[] }]`
+- `left_off`: `{ did: { text, sources[] }, next: { text, sources[] } | null } | null`, for the home page (added later the same day; see D13). A `next` without a verified `did` is dropped with it.
 - `traffic`: `{ text, sources[] } | null`
 - `grouping_suggestions`: `[{ folder, venture, reason, sources[] }]`
 

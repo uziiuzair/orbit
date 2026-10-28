@@ -102,6 +102,7 @@ const emptyJson = () => ({
   waiting_on_you: [],
   lanes: [],
   inbox: [],
+  left_off: null,
   traffic: null,
   grouping_suggestions: [],
 })
@@ -299,6 +300,7 @@ describe("runBriefing", () => {
         ],
         lanes: [{ lane_id: "app:lane-search", headline: "Search box", story: "Started three days ago.", sources: [{ observation_id: lanesId, quote: '"id": "app:lane-search"' }] }],
         inbox: [{ thread_id: "thr-123", why: "An invoice to approve.", sources: [{ observation_id: "gmail:thr-123", quote: "Invoice for App is ready" }] }],
+        left_off: null,
         traffic: null,
         grouping_suggestions: [],
       }

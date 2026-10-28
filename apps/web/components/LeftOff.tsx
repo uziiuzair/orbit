@@ -1,0 +1,53 @@
+import Link from "next/link"
+import { leftOffHeadline, longDate, type LeftOff as LeftOffData } from "../lib/left-off"
+
+const time = (ts: string) =>
+  new Date(ts).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).toLowerCase()
+
+/** Where you left off, set as a column of prose: no boxes, a rule between ventures. */
+export default function LeftOff({ data }: { data: LeftOffData }) {
+  if (data.entries.length === 0) {
+    return (
+      <section className="left-off" aria-label="Where you left off">
+        <header className="view-head">
+          <span>Where you left off</span>
+        </header>
+        <p className="lo-empty">No tracked venture has recent activity yet.</p>
+      </section>
+    )
+  }
+  const h = leftOffHeadline(data.label, data.entries.length)
+  return (
+    <section className="left-off" aria-label="Where you left off">
+      <header className="view-head">
+        <span>Where you left off</span>
+        <span className="view-head-note">{data.label === "Yesterday" ? `Yesterday, ${longDate(data.date)}` : longDate(data.date)}</span>
+      </header>
+      <h2 className="lo-headline">
+        {h.before}
+        <em>{h.hot}</em>
+        {h.after}
+      </h2>
+      <div className="lo-cols">
+        {data.entries.map((e) => (
+          <article key={e.id} className="lo-entry" data-state={e.state}>
+            <p className="lo-did">
+              <Link className="lo-run" href={`/v/${e.id}`}>
+                {e.name}.
+              </Link>{" "}
+              {e.did ?? "Briefing on its way."}
+            </p>
+            {e.next && (
+              <p className="lo-next">
+                <span className="lo-next-label">Next</span> {e.next}
+              </p>
+            )}
+            <p className="lo-meta">
+              Last touched {time(e.last_ts)} · {e.events} {e.events === 1 ? "change" : "changes"}
+            </p>
+          </article>
+        ))}
+      </div>
+    </section>
+  )
+}

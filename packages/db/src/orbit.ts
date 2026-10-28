@@ -180,3 +180,63 @@ export function ventureTimeline(db: DB, id: string, limit = 200): TimelineEvent[
     )
     .all(id, limit) as TimelineEvent[]
 }
+
+export interface WorkingDay {
+  /** Calendar date, YYYY-MM-DD, in `timeZone`. */
+  date: string
+  /** Ventures with live events that day, most recently touched first. */
+  ventures: Array<{ id: string; first_ts: string; last_ts: string; events: number }>
+}
+
+export interface WorkingDayOptions {
+  now?: Date
+  /** IANA zone the founder's days are counted in; the machine's own zone by default. */
+  timeZone?: string
+  /** Only these ventures count; every attributed venture when omitted. */
+  ventureIds?: string[]
+  /** How far back to look for a day with any activity. */
+  lookbackDays?: number
+}
+
+/**
+ * The founder's last working day before today: the newest calendar day, in their own
+ * time zone, on which any venture has a live event. Today never counts, since the
+ * question is where they left off. An event stamped after `now` (clock skew) counts as
+ * today. Null when nothing happened inside the lookback.
+ */
+export function lastWorkingDay(db: DB, opts: WorkingDayOptions = {}): WorkingDay | null {
+  const now = opts.now ?? new Date()
+  const dayOf = new Intl.DateTimeFormat("en-CA", { timeZone: opts.timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
+  const today = dayOf.format(now)
+  const since = new Date(now.getTime() - (opts.lookbackDays ?? 60) * DAY).toISOString().replace(/\.\d{3}Z$/, "Z")
+  const only = opts.ventureIds ? new Set(opts.ventureIds) : null
+
+  const rows = db
+    .prepare(
+      `SELECT ev.venture_id AS id, e.ts
+       FROM event_ventures ev JOIN events e USING (event_id)
+       WHERE ev.superseded_by IS NULL AND ev.venture_id NOT IN ('unknown', 'personal')
+         AND e.ts >= ?
+       ORDER BY e.ts DESC`
+    )
+    .all(since) as Array<{ id: string; ts: string }>
+
+  let date: string | null = null
+  const byVenture = new Map<string, WorkingDay["ventures"][number]>()
+  for (const r of rows) {
+    if (only && !only.has(r.id)) continue
+    const t = Date.parse(r.ts)
+    if (Number.isNaN(t)) continue
+    const day = dayOf.format(new Date(Math.min(t, now.getTime())))
+    if (day >= today) continue
+    // Rows come newest first, so the first day past today is the one, and older days end it.
+    date ??= day
+    if (day !== date) break
+    const v = byVenture.get(r.id)
+    if (v) {
+      v.events++
+      v.first_ts = r.ts
+    } else byVenture.set(r.id, { id: r.id, first_ts: r.ts, last_ts: r.ts, events: 1 })
+  }
+  return date ? { date, ventures: [...byVenture.values()] } : null
+}

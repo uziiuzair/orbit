@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { addVenture, moveFolder, setGaProperties, setTracked, splitFolder, unclaimedRepos } from "./edit.ts"
+import { addVenture, moveFolder, renameVenture, setGaProperties, setTracked, splitFolder, unclaimedRepos } from "./edit.ts"
 import { parseVentures } from "./ventures.ts"
 
 const YML = `# my notes stay
@@ -23,6 +23,16 @@ describe("ventures.yml edits", () => {
     const on = setTracked(off, "presence", true)
     expect(on).not.toContain("track")
     expect(parseVentures(on).every((v) => v.track)).toBe(true)
+  })
+
+  it("renames a venture without touching its id, folders or comments", () => {
+    const out = renameVenture(YML, "presence", "  Milega   by Presence ")
+    const v = parseVentures(out).find((x) => x.id === "presence")!
+    expect(v).toMatchObject({ name: "Milega by Presence", folders: ["~/ooozzy/presence"] })
+    expect(out).toContain("# my notes stay")
+    expect(() => renameVenture(YML, "presence", "   ")).toThrow(/needs a name/)
+    expect(() => renameVenture(YML, "presence", "x".repeat(61))).toThrow(/under 60/)
+    expect(() => renameVenture(YML, "ghost", "Ghost")).toThrow(/no venture/)
   })
 
   it("refuses an unknown venture", () => {

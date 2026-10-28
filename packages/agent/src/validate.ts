@@ -43,6 +43,7 @@ export function emptyBriefing(): ValidBriefing {
     waiting_on_you: [],
     lanes: [],
     inbox: [],
+    left_off: null,
     traffic: null,
     grouping_suggestions: [],
   }
@@ -153,6 +154,23 @@ function check(b: RawBriefing, ctx: ValidationContext, report: ValidationReport)
     }),
   )
 
+  // What was done carries the entry: a "next" with nothing verified under it goes, but
+  // a next line alone, with no recap of where things stopped, says too little to show.
+  let left_off: ValidBriefing["left_off"] = null
+  if (b.left_off) {
+    const did = verify("left_off.did", b.left_off.did.sources)
+    const nextSources = b.left_off.next ? verify("left_off.next", b.left_off.next.sources) : null
+    if (did) {
+      left_off = {
+        did: { text: tidy(b.left_off.did.text), sources: did },
+        next: b.left_off.next && nextSources ? { text: tidy(b.left_off.next.text), sources: nextSources } : null,
+      }
+    } else if (nextSources) {
+      report.dropped++
+      report.reasons.push("left_off.next: dropped with left_off.did")
+    }
+  }
+
   let traffic: ValidBriefing["traffic"] = null
   if (b.traffic) {
     const sources = verify("traffic", b.traffic.sources)
@@ -185,7 +203,7 @@ function check(b: RawBriefing, ctx: ValidationContext, report: ValidationReport)
   }
 
   report.ids_rejected = [...rejected]
-  return { headline, paragraph, waiting_on_you, lanes, inbox, traffic, grouping_suggestions }
+  return { headline, paragraph, waiting_on_you, lanes, inbox, left_off, traffic, grouping_suggestions }
 }
 
 const squash = (s: string): string => s.replace(/\s+/g, " ").trim()

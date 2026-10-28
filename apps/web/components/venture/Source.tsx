@@ -67,3 +67,29 @@ export default function Source({ sources }: { sources: SourceRef[] }) {
     </span>
   )
 }
+
+/**
+ * Where a block of prose came from, set under it rather than between its sentences, so
+ * the copy reads as copy. Identical sources are listed once, and sources sharing a short
+ * label share one marker.
+ */
+export function SourceList({ sources }: { sources: SourceRef[] }) {
+  const groups = new Map<string, SourceRef[]>()
+  const seen = new Set<string>()
+  for (const s of sources) {
+    const key = `${s.label}\u0000${s.quote ?? ""}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const mark = s.mark ?? s.label
+    groups.set(mark, [...(groups.get(mark) ?? []), s])
+  }
+  if (groups.size === 0) return null
+  return (
+    <div className="v-src-list">
+      <span className="v-src-list-head">Sources</span>
+      {[...groups.entries()].map(([mark, refs]) => (
+        <Source key={mark} sources={refs} />
+      ))}
+    </div>
+  )
+}

@@ -5,8 +5,8 @@ import type { OrbitEdge } from "@orbit/db"
 import type { PlacedVenture } from "../lib/orbit-layout"
 import Orbit from "./Orbit"
 
-/** The orbit, full width. A venture opens its own page. */
-export default function Dashboard({ ventures, edges }: { ventures: PlacedVenture[]; edges: OrbitEdge[] }) {
+/** The orbit. A venture opens its own page; the ones touched on the last working day carry the accent ring. */
+export default function Dashboard({ ventures, edges, recent }: { ventures: PlacedVenture[]; edges: OrbitEdge[]; recent: string[] }) {
   const router = useRouter()
   return (
     <div className="orbit-body">
@@ -15,7 +15,7 @@ export default function Dashboard({ ventures, edges }: { ventures: PlacedVenture
           <span>The orbit</span>
           <span className="view-head-note">Distance = recency · Drift = silence</span>
         </header>
-        <Orbit ventures={ventures} edges={edges} selectedId={null} onSelect={(id) => router.push(`/v/${id}`)} />
+        <Orbit ventures={ventures} edges={edges} selectedId={null} recentIds={recent} onSelect={(id) => router.push(`/v/${id}`)} />
       </div>
     </div>
   )

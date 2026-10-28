@@ -35,6 +35,7 @@ const EMPTY = {
   waiting_on_you: [],
   lanes: [],
   inbox: [],
+  left_off: null,
   traffic: null,
   grouping_suggestions: [],
 }
@@ -88,6 +89,25 @@ describe("validateBriefing", () => {
     expect(report.dropped).toBe(3)
     expect(report.downgraded).toBe(5)
     expect(report.ids_rejected).toEqual([])
+  })
+
+  it("keeps where the founder left off with a verified recap, dropping an unverified next step", () => {
+    const { valid, report } = validateBriefing(fixture("left-off"), ctx())
+    expect(valid.left_off).toEqual({
+      did: {
+        text: "You merged the studio lane, pages now load in 1.2 s.",
+        sources: [{ observation_id: GIT, quote: "Merge lane/p2-studio: pages from about 3 s to 1.2 s", verified: true }],
+      },
+      next: null,
+    })
+    expect(report.reasons.join("\n")).toContain("left_off.next: dropped, no verified source")
+  })
+
+  it("drops left_off whole when its recap cites an invented id, even with a verified next step", () => {
+    const { valid, report } = validateBriefing(fixture("left-off-invented"), ctx())
+    expect(valid.left_off).toBeNull()
+    expect(report.ids_rejected).toEqual(["01JBR0000000000000000FAKE1"])
+    expect(report.reasons.join("\n")).toContain("left_off.next: dropped with left_off.did")
   })
 
   it("drops a lane whose id code did not supply", () => {

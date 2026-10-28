@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useState, useTransition } from "react"
-import { moveFolderAction, setTrack, splitFolderAction, trackRepo } from "../../app/ventures/actions"
+import { moveFolderAction, renameAction, setTrack, splitFolderAction, trackRepo } from "../../app/ventures/actions"
 import type { RosterRow } from "../../lib/data"
 import { folderLabel } from "../../lib/roster.ts"
 import FolderEditor from "./FolderEditor"
@@ -31,6 +31,7 @@ export default function Roster({
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
+  const [renaming, setRenaming] = useState<string | null>(null)
 
   const run = (key: string, fn: () => Promise<void>) => {
     setBusy(key)
@@ -63,7 +64,28 @@ export default function Roster({
             <li key={r.id} className="r-row" data-off={!r.track || undefined}>
               <OrbitMark id={r.id} ring={r.ring} drift={r.drift} quiet={r.quiet} track={r.track} silent={silent} />
               <div className="r-name">
-                <Link href={`/v/${r.id}`}>{r.name}</Link>
+                {renaming === r.id ? (
+                  <NameField
+                    initial={r.name}
+                    onDone={(name) => {
+                      setRenaming(null)
+                      if (name !== null && name !== r.name) run(r.id, () => renameAction(r.id, name))
+                    }}
+                  />
+                ) : (
+                  <span className="r-name-line">
+                    <Link href={`/v/${r.id}`}>{r.name}</Link>
+                    <button
+                      type="button"
+                      className="r-rename"
+                      aria-label={`Rename ${r.name}`}
+                      disabled={pending}
+                      onClick={() => setRenaming(r.id)}
+                    >
+                      Rename
+                    </button>
+                  </span>
+                )}
                 <button
                   type="button"
                   className="r-folders-toggle"
@@ -150,5 +172,27 @@ function Status({ text, tone }: { text: string; tone?: "time" }) {
         </span>
       ))}
     </span>
+  )
+}
+
+/** The name, editable in place: Enter or leaving the field saves, Escape keeps the old one. */
+function NameField({ initial, onDone }: { initial: string; onDone: (name: string | null) => void }) {
+  const [value, setValue] = useState(initial)
+  const save = () => onDone(value.trim() ? value : null)
+  return (
+    <input
+      className="r-name-input"
+      aria-label="Venture name"
+      value={value}
+      maxLength={60}
+      autoFocus
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur()
+        if (e.key === "Escape") onDone(null)
+      }}
+    />
   )
 }

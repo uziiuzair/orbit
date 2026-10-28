@@ -22,6 +22,22 @@ export function setTracked(text: string, id: string, track: boolean): string {
   return out
 }
 
+/**
+ * The name the app shows. The id and folders stay as they are, so the ledger, briefings
+ * and every rule keep pointing at the same venture whatever it is called.
+ */
+export function renameVenture(text: string, id: string, name: string): string {
+  const clean = name.replace(/\s+/g, " ").trim()
+  if (!clean) throw new Error("a venture needs a name")
+  if (clean.length > 60) throw new Error("keep the name under 60 characters")
+  const doc = parseDocument(text)
+  if (!doc.hasIn(["ventures", id])) throw new Error(`no venture "${id}" in ventures.yml`)
+  doc.setIn(["ventures", id, "name"], clean)
+  const out = doc.toString()
+  parseVentures(out)
+  return out
+}
+
 export function addVenture(text: string, id: string, folders: string[], name: string = titleCase(id)): string {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) throw new Error(`"${id}" is not a venture slug`)
   const doc = parseDocument(text)

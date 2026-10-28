@@ -50,11 +50,14 @@ export default function OrbitMark({
   const r = INNER + (lo + (hi - lo) * drift) * SPREAD
   const a = angleFor(id)
   const tone = quiet ? "time" : silent ? "silent" : "live"
+  // Rounded: Node and the browser can disagree in the last digit of cos and sin, and the
+  // server-rendered attribute then fails hydration.
+  const at = (n: number) => Math.round(n * 1000) / 1000
   return (
     <svg className="r-mark" viewBox={`0 0 ${SIZE} ${SIZE}`} aria-hidden>
       <circle className="r-mark-bound" cx={C} cy={C} r={BOUNDARY} />
       <circle className="r-mark-you" cx={C} cy={C} r={2} />
-      <circle className="r-mark-dot" data-tone={tone} cx={C + r * Math.cos(a)} cy={C + r * Math.sin(a)} r={2.5} />
+      <circle className="r-mark-dot" data-tone={tone} cx={at(C + r * Math.cos(a))} cy={at(C + r * Math.sin(a))} r={2.5} />
     </svg>
   )
 }

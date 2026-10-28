@@ -9,6 +9,7 @@
     "waiting_on_you": [],
     "lanes": [{ "lane_id": "app:lane-search", "headline": "Search box", "story": "Started three days ago.", "sources": [{ "observation_id": "{{LANES}}", "quote": "\"id\": \"app:lane-search\"" }] }],
     "inbox": [{ "thread_id": "thr-fake", "why": "A thread the model made up.", "sources": [{ "observation_id": "gmail:thr-fake", "quote": "Invoice for App is ready" }] }],
+    "left_off": null,
     "traffic": null,
     "grouping_suggestions": []
   }

@@ -1,0 +1,32 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "fraunces",
+        "createdAt": "2026-10-27T12:15:14.515Z",
+        "reason": "User confirmed Fraunces is intentional (Dayline display face)"
+      },
+      {
+        "rule": "layout-transition",
+        "value": "*",
+        "files": [
+          "apps/web/app/globals.css"
+        ],
+        "createdAt": "2026-10-27T12:15:14.542Z",
+        "reason": "Only hit is SVG stroke-width on orbit node hover; no layout"
+      },
+      {
+        "rule": "layout-transition",
+        "value": "*",
+        "files": [
+          "apps/web/components/venture/venture.css"
+        ],
+        "createdAt": "2026-10-27T12:54:59.797Z",
+        "reason": "Only hit is SVG stroke-width on lane hover; no layout"
+      }
+    ]
+  }
+}

@@ -47,6 +47,18 @@ export const Briefing = z.strictObject({
       sources,
     }),
   ),
+  left_off: z
+    .strictObject({
+      did: z.strictObject({
+        text: z.string().describe("what the founder did on their last working day here: at most two short sentences"),
+        sources,
+      }),
+      next: z
+        .strictObject({ text: z.string().describe("the one thing to pick up next: one short sentence"), sources })
+        .nullable(),
+    })
+    .nullable()
+    .describe("where the founder left off, for the home page; null when nothing recent can be supported"),
   traffic: z.strictObject({ text: z.string(), sources }).nullable(),
   grouping_suggestions: z.array(
     z.strictObject({

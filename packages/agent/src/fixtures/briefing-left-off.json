@@ -1,0 +1,13 @@
+{
+  "headline": { "text": "Studio pages are fast now.", "hot": "fast now", "waiting_count": 0, "sources": [{ "observation_id": "01JBR00000000000000000GT01", "quote": "pages from about 3 s to 1.2 s" }] },
+  "paragraph": [],
+  "waiting_on_you": [],
+  "lanes": [],
+  "inbox": [],
+  "left_off": {
+    "did": { "text": "You merged the studio lane — pages now load in 1.2 s.", "sources": [{ "observation_id": "01JBR00000000000000000GT01", "quote": "Merge lane/p2-studio: pages from about 3 s to 1.2 s" }] },
+    "next": { "text": "Send the investor the signed term sheet by Monday.", "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "send the signed term sheet by Monday" }] }
+  },
+  "traffic": null,
+  "grouping_suggestions": []
+}

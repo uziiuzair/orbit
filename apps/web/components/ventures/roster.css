@@ -57,6 +57,45 @@
 
 .r-name a:hover { color: var(--a); }
 
+.r-name-line { display: flex; align-items: baseline; gap: 10px; }
+
+/* Quiet until the row is pointed at; the name is still the thing to read. */
+.r-rename {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tx-3);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.18s, color 0.18s;
+}
+
+.r-row:hover .r-rename,
+.r-rename:focus-visible { opacity: 1; }
+
+.r-rename:hover { color: var(--a); }
+
+@media (hover: none) { .r-rename { opacity: 1; } }
+
+.r-name-input {
+  width: 100%;
+  max-width: 28ch;
+  padding: 0 0 2px;
+  border: 0;
+  border-bottom: 1px solid var(--a);
+  background: none;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--tx);
+  outline: none;
+}
+
 .r-name small {
   display: block;
   margin-top: 2px;

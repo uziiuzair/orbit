@@ -26,7 +26,7 @@ function writeBrief(grouping: unknown[], inputIds?: string) {
   try {
     const run = startAgentRun(db, "persona", "manual", "claude-cli")
     const obs = recordObservation(db, run, "read_file", { path: "README.md" }, "     1\tPersona is the Arlo onboarding flow.\n")
-    const valid = { headline: { text: "x", hot: "", waiting_count: 0, sources: [] }, paragraph: [], waiting_on_you: [], lanes: [], inbox: [], traffic: null, grouping_suggestions: grouping.map((g) => ({ ...(g as object), sources: [{ observation_id: obs, quote: "the Arlo onboarding flow", verified: true }] })) }
+    const valid = { headline: { text: "x", hot: "", waiting_count: 0, sources: [] }, paragraph: [], waiting_on_you: [], lanes: [], inbox: [], left_off: null, traffic: null, grouping_suggestions: grouping.map((g) => ({ ...(g as object), sources: [{ observation_id: obs, quote: "the Arlo onboarding flow", verified: true }] })) }
     saveBrief(db, { venture_id: "persona", date: "2026-10-27", provider: "claude-cli", model: null, input_ids: [obs], raw_json: {}, valid_json: valid, report: {}, cost_usd: null })
     if (inputIds !== undefined) db.prepare("UPDATE brief SET input_ids = ?").run(inputIds)
   } finally {

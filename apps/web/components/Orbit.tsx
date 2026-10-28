@@ -75,10 +75,12 @@ export interface OrbitProps {
   ventures: PlacedVenture[]
   edges: OrbitEdge[]
   selectedId: string | null
+  /** Ventures touched on the founder's last working day: they wear the accent ring. */
+  recentIds?: string[]
   onSelect: (id: string) => void
 }
 
-export default function Orbit({ ventures, edges, selectedId, onSelect }: OrbitProps) {
+export default function Orbit({ ventures, edges, selectedId, recentIds = [], onSelect }: OrbitProps) {
   const { ref: containerRef, size } = useContainerSize()
   const svgRef = useRef<SVGSVGElement>(null)
   const layerRef = useRef<SVGGElement>(null)
@@ -98,7 +100,8 @@ export default function Orbit({ ventures, edges, selectedId, onSelect }: OrbitPr
   )
 
   const cx = size.width / 2
-  const cy = size.height / 2
+  // Pinned to the top of its column, not floating in the middle of a tall one.
+  const cy = Math.min(size.width, size.height) / 2
   // Room under the outermost discs for their names.
   const usable = Math.min(size.width, size.height) / 2 - 40
 
@@ -275,6 +278,7 @@ export default function Orbit({ ventures, edges, selectedId, onSelect }: OrbitPr
                 className="orbit-node"
                 data-active={active || undefined}
                 data-linked={linked || undefined}
+                data-recent={recentIds.includes(n.id) || undefined}
                 data-ring={n.v.ring}
                 transform={`translate(${n.x ?? cx},${n.y ?? cy})`}
                 role="button"

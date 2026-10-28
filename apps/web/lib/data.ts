@@ -1,10 +1,11 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
-import type { ValidBriefing, ValidationReport } from "@orbit/agent"
+import type { ValidBriefing, ValidSource, ValidationReport } from "@orbit/agent"
 import {
   activityRibbons,
   dbPath,
   expandHome,
+  lastWorkingDay,
   latestBrief,
   openReadonly,
   orbitHome,
@@ -27,6 +28,7 @@ import { loadConfig } from "@orbit/daemon/config"
 import { suggestGaMapping } from "./ga-match.ts"
 import { factsToWaiting, mergeWaiting, sourceRefs, type SourceRef } from "./venture-view.ts"
 import { place, type Ring } from "./orbit-layout.ts"
+import { dayLabel, leftOffEntry, type LeftOff } from "./left-off.ts"
 import { openWorktrees, ribbonLevels, rosterStatus, venturesError } from "./roster.ts"
 
 /**
@@ -82,6 +84,35 @@ export function readOrbit(): OrbitData | VenturesError | null {
     ventures: data.ventures.filter((x) => tracked.has(x.id)),
     edges: data.edges.filter((e) => tracked.has(e.a) && tracked.has(e.b)),
   }
+}
+
+/** Calendar date in the machine's zone, which is the founder's: the server runs on their Mac. */
+const localDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(d)
+
+/**
+ * Where the founder left off: the tracked ventures they touched on their last working day
+ * before today, each with what its briefing says about that day. Null without a ledger
+ * or ventures.yml; `entries` empty when no tracked venture has any recent activity.
+ */
+export function readLeftOff(now: Date = new Date()): LeftOff | VenturesError | null {
+  const all = ventures()
+  if (!all) return null
+  if (isError(all)) return all
+  const tracked = all.filter((v) => v.track)
+  const names = new Map(tracked.map((v) => [v.id, v.name]))
+  return withDb((db) => {
+    const day = lastWorkingDay(db, { now, ventureIds: tracked.map((v) => v.id) })
+    if (!day) return { date: "", label: "", entries: [] }
+    const entries = day.ventures.map((d) => {
+      const row = latestBrief(db, d.id)
+      const valid = row ? parseBrief(row.valid_json) : null
+      return leftOffEntry(
+        { id: d.id, name: names.get(d.id) ?? d.id, last_ts: d.last_ts, events: d.events },
+        row && valid ? { created_at: row.created_at, valid } : null,
+      )
+    })
+    return { date: day.date, label: dayLabel(day.date, localDay(now)), entries }
+  })
 }
 
 export interface VenturePage {
@@ -142,9 +173,18 @@ function parseBrief(raw: string): ValidBriefing | null {
     waiting_on_you: list(v.waiting_on_you),
     lanes: list(v.lanes),
     inbox: list(v.inbox),
+    left_off: parseLeftOff(v.left_off),
     traffic: v.traffic && typeof v.traffic.text === "string" ? { text: v.traffic.text, sources: list(v.traffic.sources) } : null,
     grouping_suggestions: list(v.grouping_suggestions),
   }
+}
+
+/** Briefs from before left_off existed have none; a malformed one costs the entry its words. */
+function parseLeftOff(raw: unknown): ValidBriefing["left_off"] {
+  const lo = raw as ValidBriefing["left_off"] | undefined
+  if (!lo || typeof lo.did?.text !== "string") return null
+  const next = lo.next && typeof lo.next.text === "string" ? { text: lo.next.text, sources: list<ValidSource>(lo.next.sources) } : null
+  return { did: { text: lo.did.text, sources: list<ValidSource>(lo.did.sources) }, next }
 }
 
 type Db = ReturnType<typeof openReadonly>

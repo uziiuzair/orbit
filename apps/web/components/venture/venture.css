@@ -44,7 +44,7 @@
 
 /* The one sentence. Display face at opsz 130, the hot phrase lit. */
 .v-lede {
-  margin: 0 0 30px;
+  margin: 0;
   /* Wide enough that a long venture name and the waiting count usually sit on
      one line; when it does wrap, it wraps naturally rather than balancing
      into two equal, boxy lines. */
@@ -62,10 +62,8 @@
 .v-lede em { font-style: normal; color: var(--a); }
 .v-lede em[data-tone="time"] { color: var(--a-time); }
 
-/* The marker keeps its own small mono size inside the display sentence. */
-/* Its own small size and a nudge up, rather than vertical-align, so it never
-   opens the display line's leading. */
-.v-lede .v-src { position: relative; top: -0.5em; font-size: 10.5px; line-height: 1; }
+.v-lede-src { margin-top: 10px; }
+
 
 /* --- brief status ---------------------------------------------------------- */
 
@@ -115,7 +113,7 @@
 /* Running prose, so it keeps a reading measure while the page runs wide. */
 .v-brief {
   max-width: 68ch;
-  margin: -14px 0 36px;
+  margin: 0;
   font-size: 17px;
   line-height: 1.62;
   color: var(--tx-2);
@@ -123,7 +121,6 @@
   animation: v-rise 0.6s cubic-bezier(.2, .7, .2, 1) 0.08s both;
 }
 
-.v-brief .v-src { vertical-align: 0.12em; margin-right: 2px; }
 
 /* Stands where the briefing's paragraph will go, so the page does not jump
    when the briefing arrives. */
@@ -132,7 +129,7 @@
   align-items: center;
   gap: 10px;
   max-width: var(--v-measure);
-  margin: -14px 0 34px;
+  margin: 0;
   font-size: 14px;
   line-height: 1.6;
   color: var(--tx-3);
@@ -149,6 +146,57 @@
 
 /* Nothing is running: the slot holds still. */
 .v-preparing-dot[data-still] { background: var(--tx-3); animation: none; }
+
+/* --- panels ---------------------------------------------------------------- */
+
+/* The page reads as ruled panels, not boxes: a hairline above each, then its label. */
+.v-panel {
+  margin-top: 34px;
+  padding-top: 26px;
+  border-top: 1px solid var(--ln);
+}
+
+/* Five columns: the briefing in three, at a reading measure; traffic and inbox in two. */
+.v-panel-brief {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 56px;
+  border-top-color: color-mix(in srgb, var(--tx) 55%, transparent);
+}
+
+.v-panel-brief[data-solo] { grid-template-columns: minmax(0, 1fr); }
+
+.v-panel-main { min-width: 0; }
+
+.v-panel-side {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 34px;
+}
+
+@media (max-width: 900px) {
+  .v-panel-brief { grid-template-columns: minmax(0, 1fr); gap: 34px; }
+}
+
+/* Sources sit under the copy they support, one quiet line, never inside the sentences. */
+.v-src-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 0;
+  margin-top: 12px;
+}
+
+.v-src-list-head {
+  margin-right: 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--tx-3);
+}
+
+.v-src-list .v-src { margin-left: 0; margin-right: 12px; }
 
 /* --- sections -------------------------------------------------------------- */
 
@@ -576,18 +624,6 @@
 
 /* --- traffic --------------------------------------------------------------- */
 
-/* The foot holds the small blocks side by side across the page; one column when narrow. */
-.v-foot {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 46px;
-  margin-top: 38px;
-  padding-top: 24px;
-  border-top: 1px solid var(--ln);
-}
-
-/* With no traffic block the inbox is alone in the row and takes all of it. */
-.v-foot > :only-child { grid-column: 1 / -1; }
 
 .v-spark {
   display: flex;
@@ -620,9 +656,6 @@
 
 .v-traffic .v-empty code { font-family: var(--font-mono); font-size: 13px; color: var(--a); }
 
-@media (max-width: 760px) {
-  .v-foot { grid-template-columns: minmax(0, 1fr); gap: 32px; }
-}
 
 /* --- inbox ----------------------------------------------------------------- */
 

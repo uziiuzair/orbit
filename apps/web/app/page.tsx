@@ -1,6 +1,7 @@
 import Dashboard from "../components/Dashboard"
 import VenturesError from "../components/ventures/VenturesError"
-import { readOrbit } from "../lib/data"
+import LeftOff from "../components/LeftOff"
+import { readLeftOff, readOrbit } from "../lib/data"
 import { headline, place } from "../lib/orbit-layout"
 
 export const dynamic = "force-dynamic"
@@ -17,6 +18,8 @@ export default function Home() {
   if ("error" in data) return <VenturesError error={data.error} />
   const placed = place(data)
   const lede = headline(placed)
+  const leftOff = readLeftOff()
+  const left = leftOff && !("error" in leftOff) ? leftOff : null
   return (
     <div className="page-fill">
       <p className="lede">
@@ -24,7 +27,10 @@ export default function Home() {
         {lede.hot === "orbit run all" ? <code>{lede.hot}</code> : lede.hot && <em>{lede.hot}</em>}
         {lede.after}
       </p>
-      <Dashboard ventures={placed} edges={data.edges} />
+      <div className="home">
+        <Dashboard ventures={placed} edges={data.edges} recent={left?.entries.map((e) => e.id) ?? []} />
+        {left && <LeftOff data={left} />}
+      </div>
     </div>
   )
 }
