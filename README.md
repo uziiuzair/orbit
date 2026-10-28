@@ -37,18 +37,17 @@ open http://127.0.0.1:7331
 
 | Command | What it does |
 |---|---|
-| `orbit init [--root <dir>]` | Create `~/.orbit/` and the DDL; with `--root`, scaffold `ventures.yml` from that folder's repos |
-| `orbit add <folder>` | Add a project from any folder, as a new venture or to one you have (`--venture`) |
-| `orbit start --foreground` | Run the daemon in this terminal. `start`, `stop` and `restart` as a launchd or systemd service are not built yet |
-| `orbit status` | Daemon health, last run, next run, provider in use |
-| `orbit run [collect\|attribute\|snapshot\|brief\|all]` | Run a pipeline stage now, in the foreground |
-| `orbit provider use <claude-cli\|codex-cli\|anthropic\|openai>` | Pick the model provider |
+| `orbit init [--root <dir>] [--vault <dir>]` | Create `~/.orbit/` and the DDL; with `--root`, scaffold `ventures.yml` from that folder's repos |
+| `orbit add <folder> [--venture <id>] [--name <name>]` | Add a project from any folder, as a new venture or to one you have (`--venture`) |
+| `orbit doctor` | Check node, better-sqlite3, git, `~/.orbit`, config, ventures, secrets permissions, database integrity, the claude CLI and its login, the sandbox, Google Analytics |
+| `orbit start --foreground` | Run the daemon (web server and nightly schedule) in this terminal. Without `--foreground` it says the background service is not built yet |
+| `orbit daemon` | The daemon process itself, for a service manager to launch |
+| `orbit open` | Open the cockpit in the browser |
+| `orbit run <collect\|attribute\|snapshot\|select\|narrate\|validate\|render\|all> [--date YYYY-MM-DD]` | Run a pipeline stage now, in the foreground |
 | `orbit connect ga` | Sign in to Google Analytics (read-only) for the traffic block |
-| `orbit connect <service>` | Register a connector (provider-native MCP or Orbit-owned OAuth); only `ga` is built |
-| `orbit brief <id>` | Prepare a venture's briefing now and print the validation report (spends model usage) |
-| `orbit mcp` | Serve Orbit itself as an MCP server over stdio |
-| `orbit review` | Open the attribution review queue |
-| `orbit doctor` | Check CLIs, keys, hooks, launchd, DB integrity |
+| `orbit brief <venture>` | Run a venture's briefing now and print the validation report (spends model usage) |
+| `orbit dig <issue>` | Dig into one issue now and print the validated result (spends model usage) |
+| `orbit --version` | Print the installed version |
 
 ## Layout on disk
 
@@ -59,7 +58,6 @@ open http://127.0.0.1:7331
   config.json         provider, port, schedule, vault path, projectsRoot (null by default)
   secrets.env         API keys, chmod 600, never synced
   out/YYYY-MM-DD/     raw provider responses, validator reports, logs
-  hooks/              scripts installed into Claude Code / Codex / Cursor hook configs
 <any folder>/         repos you added with `orbit add`; the folder is the join key for every coding agent
 <vault>/orbit/        Obsidian projection (journal + brief), never source of truth
 ```
@@ -79,14 +77,21 @@ Built so far: phase 0 scaffold (db + DDL, `init`, `doctor`, `run`, `start --fore
 
 ## Releasing
 
-Publishing is the owner of the `@ooozzy` npm scope's job, by hand.
+Publishing is the owner of the `@ooozzy` npm scope's job, by hand. Publish the exact bytes the pack check passed, never a fresh rebuild: plain `npm publish` runs `prepack`, which rebuilds `dist/`.
+
+Either publish the tarball CI checked (the `orbit-tarball` artifact of the macOS `pack` job):
 
 ```bash
-pnpm build:dist && pnpm pack:check   # build dist/, pack it, install it clean into temp dirs, run it
-npm publish --access public          # owner only; `prepack` rebuilds dist/ first
+npm publish ooozzy-orbit-<version>.tgz --access public
 ```
 
-`pnpm pack:check` uses a temp prefix and a temp HOME, a stub `claude` and no model call. CI runs the same pack job on macOS and Ubuntu. Details of what the tarball holds are in [docs/06-cli-and-daemon.md](docs/06-cli-and-daemon.md).
+or build, check and publish from the same tree, skipping the rebuild:
+
+```bash
+pnpm build:dist && pnpm pack:check && npm publish --ignore-scripts --access public
+```
+
+`pnpm pack:check` uses a temp prefix and a temp HOME, a stub `claude` and no model call, and fails if any shipped file holds the builder's repo path or home folder. `prepack` stays for a plain `npm pack`. Details of what the tarball holds are in [docs/06-cli-and-daemon.md](docs/06-cli-and-daemon.md).
 
 ## Specs
 

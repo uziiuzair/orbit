@@ -19,21 +19,30 @@ dist/sandbox.sb     the macOS sandbox profile for briefing runs
 dist/web/           the Next standalone server: server.js, .next/, .next/static, public/,
                     and a flat node_modules with no symlinks
 dist/BUILD_INFO.json  version, git sha, build date
+dist/THIRD_PARTY_NOTICES  name, version, licence and licence text of each package bundled
+                    into dist/cli.js (dist/web/node_modules keeps each package's own files)
 ```
+
+Next writes the builder's absolute repo path into `server.js`, its manifests and its chunks. `build-dist` rewrites every copy to `/orbit-build`, the same string everywhere so module ids still match, and deletes `apps/web/.next/BUILD_ID` so the checkout's daemon keeps running `next dev`. The CLI's `--version` is package.json's, baked in with esbuild's `define` (a checkout reads package.json).
 
 - Monorepo (pnpm workspaces) during development: `apps/web` (Next.js), `packages/{cli,daemon,db,llm,collectors,attribute,brief,mcp,hooks}`. Published as one package. `hooks/` is future work and ships nothing.
 - No native binary ships. One tarball serves every platform: `better-sqlite3` is a normal dependency that npm builds or fetches for the user's machine, and the standalone server resolves it from the package's own `node_modules`. `sharp`, its `@img/*` binaries and `typescript` are pruned from `dist/web` (image optimisation is off in `next.config.ts`).
 - Finding its own files: `packageRoot()` and `assetPath()` in `packages/db/src/package-root.ts` locate `migrations`, `sandbox.sb` and `web` for both an installed package and a checkout, and are the only place that knows the layout. They never use `import.meta.url`, which inside the Next bundle points into `.next/server/chunks`. The daemon passes `ORBIT_PKG` to its web child.
-- `orbit doctor` also reports the `claude` CLI and its login (`claude auth status`, no model call), whether `sandbox-exec` is available, and whether a GA token exists ("not connected" is not an error).
-- `orbit doctor` verifies that `better-sqlite3` loads; if not, it prints the rebuild command (`npm rebuild -g better-sqlite3` for an install).
+- `orbit doctor` also reports the `claude` CLI and its login (`claude auth status`, no model call), the sandbox, and whether a GA token exists ("not connected" is not an error). The sandbox check passes off macOS ("not on macOS; agent commands run behind the command policy only") and fails only on a Mac without `/usr/bin/sandbox-exec`.
+- `orbit doctor` verifies that `better-sqlite3` loads; if not, it prints the command that compiles it from source: `npm run build-release --prefix "<package>/node_modules/better-sqlite3"`. better-sqlite3 13 ships prebuilt binaries and no install script, so `npm rebuild` does nothing; the compiled `build/Release` binary is what it loads when no prebuilt one fits.
 
 ### Release checks
 
-`pnpm build:dist && pnpm pack:check`. The check packs the tarball, asserts its file list against an allowlist (no env or secrets files, no `.superpowers/` or `.claude/`, no tests or fixtures), installs it with `npm i -g` into a temp prefix with a temp HOME, then runs `orbit init`, `orbit add`, `orbit doctor`, a licence check on the installed production tree, the agent-tools server over MCP, and `orbit start --foreground` with page requests that open the database. A stub `claude` stands in for the real one, so no model runs. CI runs it as the `pack` job on macOS and Ubuntu (off macOS, only doctor's `sandbox-exec` line may fail).
+`pnpm build:dist && pnpm pack:check`. The check packs the tarball, asserts its file list against an allowlist (no env or secrets files, no `.superpowers/` or `.claude/`, no tests or fixtures), requires `dist/THIRD_PARTY_NOTICES`, unpacks it and fails if any file holds the builder's repo root or home folder, installs it with `npm i -g` into a temp prefix with a temp HOME, then runs `orbit --version` (must equal package.json's), `orbit init`, `orbit add`, `orbit doctor` (no FAIL line on any OS), doctor's rebuild hint end to end (prebuilt binaries hidden, the printed command run, doctor passing again), a licence check on the installed production tree, the agent-tools server over MCP, and `orbit start --foreground` with page requests that open the database. A stub `claude` stands in for the real one, so no model runs. CI runs it as the `pack` job on macOS and Ubuntu; with `ORBIT_PACK_OUT` set the check copies the tarball it passed there, and the macOS job uploads it as the `orbit-tarball` artifact.
 
 ### Publishing
 
-`npm publish --access public`, run by the owner of the `@ooozzy` scope after the checks above pass. Agents and CI never publish.
+Run by the owner of the `@ooozzy` scope. Agents and CI never publish. Publish the bytes the check passed: plain `npm publish` runs `prepack`, which rebuilds `dist/`, so use one of
+
+- the CI artifact: `npm publish ooozzy-orbit-<version>.tgz --access public`
+- the same tree: `pnpm build:dist && pnpm pack:check && npm publish --ignore-scripts --access public`
+
+`prepack` stays so a plain `npm pack` still builds `dist/`.
 
 ## CLI (`packages/cli`, built on `commander`)
 
