@@ -124,3 +124,15 @@ function names(text: string, subject: string): boolean {
 export function isFactsRepeat(facts: WaitingItem[], item: { kind: string; title: string; context: string }): boolean {
   return facts.some((f) => f.kind === item.kind && f.subject && names(`${item.title} ${item.context}`, f.subject))
 }
+
+/**
+ * Whether an agent item is shown beside git's facts, and so tracked: not when it
+ * repeats a facts item, and not a "push" item when git shows nothing unpushed
+ * (the facts are fresh, the brief may be hours old). The venture page and the
+ * briefing's issue recording both decide here, so a recorded issue is one the
+ * page can show.
+ */
+export function agentItemShown(facts: WaitingItem[], item: { kind: string; title: string; context: string }): boolean {
+  if (item.kind === "push" && !facts.some((f) => f.kind === "push")) return false
+  return !isFactsRepeat(facts, item)
+}

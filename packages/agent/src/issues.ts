@@ -1,5 +1,5 @@
 import { basename, resolve, sep } from "node:path"
-import { factsIssueId, isFactsRepeat, type WaitingItem } from "@orbit/collectors"
+import { agentItemShown, factsIssueId, type WaitingItem } from "@orbit/collectors"
 import type { IssueInput } from "@orbit/db"
 import type { ValidBriefing } from "./schema.ts"
 
@@ -26,8 +26,8 @@ export function factsIssueInputs(ventureId: string, facts: WaitingItem[]): Issue
 }
 
 /**
- * A briefing's waiting items as issue inputs. An agent item that repeats a facts
- * item is left out, as the page leaves it out; `agentIndex[k]` is the
+ * A briefing's waiting items as issue inputs. An agent item the page would not
+ * show (agentItemShown) is left out; `agentIndex[k]` is the
  * waiting_on_you index of `agent[k]`, so the caller can write ids back.
  */
 export function briefingIssueInputs(
@@ -40,7 +40,7 @@ export function briefingIssueInputs(
   const inputs: IssueInput[] = []
   const agentIndex: number[] = []
   agent.forEach((a, i) => {
-    if (isFactsRepeat(facts, a)) return
+    if (!agentItemShown(facts, a)) return
     agentIndex.push(i)
     inputs.push({
       id: a.issue_id,

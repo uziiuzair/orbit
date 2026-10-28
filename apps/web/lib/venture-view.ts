@@ -1,5 +1,5 @@
 import type { ValidBriefing, ValidSource } from "@orbit/agent"
-import { factsIssueId, isFactsRepeat, type Lane, type LaneGraph, type LaneState, type RepoFacts, type SourceRef, type WaitingItem } from "@orbit/collectors"
+import { agentItemShown, factsIssueId, type Lane, type LaneGraph, type LaneState, type RepoFacts, type SourceRef, type WaitingItem } from "@orbit/collectors"
 import type { ObservationRow } from "@orbit/db"
 import { threadSummaries, type GmailThread } from "@orbit/llm/gmail"
 import { noDash } from "./no-dash.ts"
@@ -278,10 +278,8 @@ export function mergeWaiting(
   agent: ValidBriefing["waiting_on_you"],
   obs: Map<string, ObservationRow>,
 ): WaitingItem[] {
-  const unpushed = facts.some((f) => f.kind === "push")
   const fromAgent = agent
-    .filter((a) => a.kind !== "push" || unpushed)
-    .filter((a) => !isFactsRepeat(facts, a))
+    .filter((a) => agentItemShown(facts, a))
     .map(
       (a, i): WaitingItem => ({
         key: `agent:${i}:${a.title}`,

@@ -77,4 +77,12 @@ describe("briefingIssueInputs", () => {
       { id: null, origin: "agent", kind: "reply", title: "Answer billing", context: "c", repo: null, sources: agent[2]!.sources },
     ])
   })
+
+  it("drops agent push items when git shows nothing unpushed, as the page does", () => {
+    const facts = factsToWaiting([{ repo: "web", trunk: "main", unpushed: 0, dirty: [], removable_worktrees: [] }])
+    const agent: Agent = [item({ kind: "push", title: "Push the docs tag", context: "A tag is local." }), item({ kind: "reply", title: "Answer billing" })]
+    const out = briefingIssueInputs("orbit", facts, agent, obs, folders)
+    expect(out.agentIndex).toEqual([1])
+    expect(out.agent.map((a) => a.title)).toEqual(["Answer billing"])
+  })
 })

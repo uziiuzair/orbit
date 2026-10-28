@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { RepoFacts } from "./lanes.ts"
-import { factsToWaiting, isFactsRepeat } from "./waiting.ts"
+import { agentItemShown, factsToWaiting, isFactsRepeat } from "./waiting.ts"
 
 const facts = (over: Partial<RepoFacts> = {}): RepoFacts => ({
   repo: "presence",
@@ -96,5 +96,17 @@ describe("isFactsRepeat", () => {
   it("does not match another kind or another subject", () => {
     expect(isFactsRepeat(items, { kind: "decide", title: "Push feat/launch-e2e", context: "" })).toBe(false)
     expect(isFactsRepeat(items, { kind: "push", title: "Push main", context: "" })).toBe(false)
+  })
+})
+
+describe("agentItemShown", () => {
+  it("hides a repeat of a facts item and a push item when git shows nothing unpushed", () => {
+    const unpushed = factsToWaiting([facts({ unpushed: 2 })])
+    const clean = factsToWaiting([facts({ unpushed: 0, dirty: [{ worktree: "/a/wt-one", files: 1 }] })])
+    const push = { kind: "push", title: "Push the docs tag", context: "A tag is local." }
+    expect(agentItemShown(unpushed, push)).toBe(true)
+    expect(agentItemShown(clean, push)).toBe(false)
+    expect(agentItemShown(clean, { kind: "risk", title: "x", context: "work in wt-one is uncommitted" })).toBe(false)
+    expect(agentItemShown(clean, { kind: "reply", title: "Answer Sara", context: "" })).toBe(true)
   })
 })
