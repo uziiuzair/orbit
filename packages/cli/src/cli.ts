@@ -11,8 +11,9 @@ import { connectGa, readSecret, repoFolders } from "@orbit/collectors"
 import { loadConfig, runAll, runStage, STAGES, startDaemon, type Stage } from "@orbit/daemon"
 import { doctor } from "./doctor.ts"
 import { init } from "./init.ts"
+import { cliVersion } from "./version.ts"
 
-const program = new Command("orbit").description("Local-first founder cockpit").version("0.0.1")
+const program = new Command("orbit").description("Local-first founder cockpit").version(cliVersion())
 
 program
   .command("init")
