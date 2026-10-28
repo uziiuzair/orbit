@@ -1,4 +1,4 @@
-import { Briefing, type RawBriefing, type ValidBriefing, type ValidSource } from "./schema.ts"
+import { Briefing, DigResult, type RawBriefing, type RawDig, type ValidBriefing, type ValidDig, type ValidSource } from "./schema.ts"
 
 // The guarantee behind the venture page: nothing the model wrote reaches it unless code
 // can tie it to something a tool actually returned in this run. The validator never
@@ -77,16 +77,20 @@ function parseJson(text: string): unknown {
   }
 }
 
-function check(b: RawBriefing, ctx: ValidationContext, report: ValidationReport): ValidBriefing {
-  const rejected = new Set<string>()
+type RawSources = RawBriefing["paragraph"][number]["sources"]
 
-  // Returns the item's sources with verification marked, or null when none verified and
-  // the item has to go.
-  const verify = (label: string, sources: RawBriefing["paragraph"][number]["sources"]): ValidSource[] | null => {
+/**
+ * The one citation check, shared by briefings and Digs. verify returns an item's sources
+ * with verification marked, or null when none verified and the item has to go; every id
+ * the run never recorded lands in `rejected` once.
+ */
+function verifier(observations: Map<string, string>, report: ValidationReport) {
+  const rejected = new Set<string>()
+  const verify = (label: string, sources: RawSources): ValidSource[] | null => {
     report.checked++
     const out: ValidSource[] = []
     for (const s of sources) {
-      const output = ctx.observations.get(s.observation_id)
+      const output = observations.get(s.observation_id)
       if (output === undefined) {
         if (!rejected.has(s.observation_id)) {
           rejected.add(s.observation_id)
@@ -109,6 +113,11 @@ function check(b: RawBriefing, ctx: ValidationContext, report: ValidationReport)
     report.reasons.push(`${label}: dropped, no verified source`)
     return null
   }
+  return { verify, rejected }
+}
+
+function check(b: RawBriefing, ctx: ValidationContext, report: ValidationReport): ValidBriefing {
+  const { verify, rejected } = verifier(ctx.observations, report)
 
   const reject = (label: string, why: string): null => {
     report.checked++
@@ -214,6 +223,54 @@ function check(b: RawBriefing, ctx: ValidationContext, report: ValidationReport)
 
   report.ids_rejected = [...rejected]
   return { headline, paragraph, waiting_on_you, lanes, inbox, left_off, traffic, grouping_suggestions }
+}
+
+export function emptyDig(): ValidDig {
+  return { status: "unclear", status_line: { text: "", sources: [] }, latest: [], next_step: null }
+}
+
+/**
+ * A Dig, checked like a briefing against the observations of its own run only. A status
+ * line that does not verify goes blank and the status becomes "unclear": a claim that
+ * the issue is done or still open needs a source like anything else.
+ */
+export function validateDig(raw: unknown, ctx: { observations: Map<string, string> }): { valid: ValidDig; report: ValidationReport } {
+  const report: ValidationReport = { checked: 0, dropped: 0, downgraded: 0, ids_rejected: [], reasons: [] }
+  try {
+    const parsed = DigResult.safeParse(typeof raw === "string" ? parseJson(raw) : raw)
+    if (!parsed.success) {
+      const first = parsed.error.issues[0]
+      const where = first ? `${first.path.join(".") || "(root)"}: ${first.message}` : "unknown"
+      report.reasons.push(`schema: dig rejected (${where})`)
+      return { valid: emptyDig(), report }
+    }
+    return { valid: checkDig(parsed.data, ctx.observations, report), report }
+  } catch (err) {
+    const reason = `schema: validator failed (${err instanceof Error ? err.message : String(err)})`
+    return { valid: emptyDig(), report: { checked: 0, dropped: 0, downgraded: 0, ids_rejected: [], reasons: [reason] } }
+  }
+}
+
+function checkDig(d: RawDig, observations: Map<string, string>, report: ValidationReport): ValidDig {
+  const { verify, rejected } = verifier(observations, report)
+  const statusSources = verify("status_line", d.status_line.sources)
+  const latest: ValidDig["latest"] = []
+  d.latest.forEach((p, i) => {
+    const sources = verify(`latest[${i}]`, p.sources)
+    if (sources) latest.push({ text: tidy(p.text), sources })
+  })
+  let next_step: ValidDig["next_step"] = null
+  if (d.next_step) {
+    const sources = verify("next_step", d.next_step.sources)
+    if (sources) next_step = { text: tidy(d.next_step.text), sources }
+  }
+  report.ids_rejected = [...rejected]
+  return {
+    status: statusSources ? d.status : "unclear",
+    status_line: statusSources ? { text: tidy(d.status_line.text), sources: statusSources } : { text: "", sources: [] },
+    latest,
+    next_step,
+  }
 }
 
 const squash = (s: string): string => s.replace(/\s+/g, " ").trim()

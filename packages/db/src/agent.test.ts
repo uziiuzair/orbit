@@ -15,6 +15,7 @@ import {
   pruneObservations,
   recordObservation,
   saveBrief,
+  saveDig,
   startAgentRun,
 } from "./index.ts"
 
@@ -120,6 +121,41 @@ describe("agent tables", () => {
     expect(left).toContain(obs[3])
     expect(left).toContain(obs[4])
     expect(left).toContain(other) // other venture's only run
+    expect(left).not.toContain(obs[0])
+  })
+  it("prune keeps observations cited by each issue's latest dig", () => {
+    const db = open(":memory:")
+    const ins = db.prepare(
+      "INSERT INTO agent_run (id, venture_id, trigger, started_at, status, provider) VALUES (?, ?, 'dig', ?, 'ok', 'p')"
+    )
+    const runs: string[] = []
+    for (let i = 1; i <= 5; i++) {
+      ins.run(`run${i}`, "arlo", `2026-10-0${i}T00:00:00Z`)
+      runs.push(`run${i}`)
+    }
+    const obs = runs.map((r) => recordObservation(db, r, "t", {}, r))
+    db.prepare(
+      "INSERT INTO issue (id, venture_id, origin, kind, title, repo, first_seen, last_seen) VALUES ('i1', 'arlo', 'agent', 'decide', 'T', NULL, 'x', 'x')"
+    ).run()
+    const dig = (run: string, at: string, cites: string) =>
+      saveDig(db, {
+        issue_id: "i1",
+        run_id: run,
+        created_at: at,
+        valid_json: JSON.stringify({
+          status: "open",
+          status_line: { text: "s", sources: [{ observation_id: cites, quote: "q", verified: true }] },
+          latest: [],
+          next_step: null,
+        }),
+        report: "{}",
+      })
+    // The older dig cites run1, the latest cites run2: only the latest one counts.
+    dig("run1", "2026-10-01T00:00:00Z", obs[0]!)
+    dig("run2", "2026-10-02T00:00:00Z", obs[1]!)
+    expect(pruneObservations(db)).toBe(1)
+    const left = db.prepare("SELECT id FROM observation").pluck().all()
+    expect(left).toContain(obs[1])
     expect(left).not.toContain(obs[0])
   })
 })

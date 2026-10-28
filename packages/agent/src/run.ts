@@ -21,6 +21,7 @@ import {
   utcDate,
   type AgentTrigger,
   type DB,
+  type ObservationRow,
 } from "@orbit/db"
 import { runClaudeAgent, type AgentRunResult } from "@orbit/llm"
 import { threadIdsIn } from "@orbit/llm/gmail"
@@ -39,7 +40,7 @@ import { quoteFound, validateBriefing } from "./validate.ts"
 // citation against what was recorded and saves the brief. The model never writes
 // anything but its answer.
 
-const PROVIDER = "claude-cli"
+export const PROVIDER = "claude-cli"
 const DAY_MS = 86_400_000
 const FIRST_RUN_EMAIL_DAYS = 14
 const GMAIL = "mcp__claude_ai_Gmail__"
@@ -144,8 +145,7 @@ export async function runBriefing(
 
   const db = open()
   // Held for the whole run, released in the finally below whatever happens.
-  mkdirSync(orbitHome(), { recursive: true })
-  const release = acquireRunLock(join(orbitHome(), "agent.lock"))
+  const release = acquireAgentLock()
   try {
     // Read before this run starts, so the window never collapses to "since now".
     const last = lastSuccessfulRun(db, venture.id)
@@ -171,17 +171,7 @@ export async function runBriefing(
       const openIssues = openAgentIssues(db, venture.id, 20).map((i) => ({ id: i.id, title: i.title, kind: i.kind, last_seen: i.last_seen }))
       const issueIds = new Set(openAgentIssues(db, venture.id, -1).map((i) => i.id)) // LIMIT -1: no limit in SQLite
 
-      const date = utcDate(now)
-      const dir = outDir(date)
-      mkdirSync(dir, { recursive: true })
-      const mcpConfigPath = join(dir, `mcp-${runId}.json`)
-      writeFileSync(mcpConfigPath, JSON.stringify(mcpConfig(runId, venture.id), null, 2) + "\n")
-      // The CLI runs in an empty folder of its own, never the venture's repo: a repo's
-      // .claude/settings.json and .mcp.json would otherwise load into the run, and the
-      // session would be filed under the venture's own Claude Code project folder.
-      // Orbit's tools still default to the venture's first folder.
-      const runDir = join(dir, `run-${runId}`)
-      mkdirSync(runDir, { recursive: true })
+      const { date, dir, mcpConfigPath, runDir } = prepareRunFiles(runId, venture.id, now)
 
       const result = await runAgent({
         system: systemPrompt({ maxTurns: config.agent.maxTurns }),
@@ -194,28 +184,15 @@ export async function runBriefing(
         timeoutMs: config.agent.timeoutMs,
         ...(config.agent.maxBudgetUsd !== null ? { maxBudgetUsd: config.agent.maxBudgetUsd } : {}),
       })
-      // Raw first, so a parsing or validation bug never costs what the run said (CLAUDE.md).
-      // Secrets are the one thing taken out: mail can carry a token, and none is written
-      // to disk outside ~/.orbit/secrets.env and tokens/.
-      const secrets = secretValues()
-      writeFileSync(join(dir, `agent-${venture.id}-${runId}.jsonl`), result.raw ? redactSecrets(result.raw, secrets) + "\n" : "")
-
-      // Kept even when the run failed: they are what the founder's mail was read for.
-      // Redacted like the tools server's output, so a quote of a secret never verifies.
-      for (const t of result.tools) {
-        const tool = GMAIL_OBSERVATION[t.name]
-        if (tool) recordObservation(db, runId, tool, t.input, redactSecrets(t.output, secrets))
-      }
+      keepRunOutput(db, runId, join(dir, `agent-${venture.id}-${runId}.jsonl`), result)
       if (!result.ok) return fail(result.error ?? "the agent run failed", result)
 
-      const rows = observations(db, runId)
-      const gmail = rows
-        .filter((o) => o.tool.startsWith("gmail."))
-        .map((o) => ({ id: o.id, output: o.output, threads: threadIdsIn({ output: o.output, name: o.tool }) }))
-      const { valid, report } = validateBriefing(resolveGmailCitations(result.json, gmail), {
-        observations: new Map(rows.map((o) => [o.id, o.output])),
+      const read = readRun(db, runId, result.json)
+      const rows = read.rows
+      const { valid, report } = validateBriefing(read.json, {
+        observations: read.observations,
         laneIds: new Set(graph.lanes.map((l) => l.id)),
-        threadIds: new Set(gmail.flatMap((g) => g.threads)),
+        threadIds: read.threadIds,
         ventureIds: new Set(ventures.map((v) => v.id)),
         folders: new Set(ventures.flatMap((v) => repoFolders(v.folders))),
         issueIds,
@@ -270,7 +247,7 @@ function unverifiedReason(b: ValidBriefing): string | null {
   return null
 }
 
-function runStats(r: AgentRunResult | undefined): { model?: string; turns?: number; cost_usd?: number } {
+export function runStats(r: AgentRunResult | undefined): { model?: string; turns?: number; cost_usd?: number } {
   if (!r) return {}
   return {
     ...(r.model !== null ? { model: r.model } : {}),
@@ -279,12 +256,78 @@ function runStats(r: AgentRunResult | undefined): { model?: string; turns?: numb
   }
 }
 
+// Plumbing every agent run shares (briefings here, Digs in dig.ts).
+
+/** The one machine-wide agent lock; null when another live process holds it. */
+export function acquireAgentLock(): (() => void) | null {
+  mkdirSync(orbitHome(), { recursive: true })
+  return acquireRunLock(join(orbitHome(), "agent.lock"))
+}
+
+/**
+ * Today's out folder, the run's MCP config in it, and an empty folder for the CLI to run
+ * in. Never the venture's repo: a repo's .claude/settings.json and .mcp.json would
+ * otherwise load into the run, and the session would be filed under the venture's own
+ * Claude Code project folder. Orbit's tools still default to the venture's first folder,
+ * or to `folder` when the run is scoped to one repo.
+ */
+export function prepareRunFiles(
+  runId: string,
+  ventureId: string,
+  now: Date,
+  folder?: string,
+): { date: string; dir: string; mcpConfigPath: string; runDir: string } {
+  const date = utcDate(now)
+  const dir = outDir(date)
+  mkdirSync(dir, { recursive: true })
+  const mcpConfigPath = join(dir, `mcp-${runId}.json`)
+  writeFileSync(mcpConfigPath, JSON.stringify(mcpConfig(runId, ventureId, folder), null, 2) + "\n")
+  const runDir = join(dir, `run-${runId}`)
+  mkdirSync(runDir, { recursive: true })
+  return { date, dir, mcpConfigPath, runDir }
+}
+
+/**
+ * Raw first, so a parsing or validation bug never costs what the run said (CLAUDE.md).
+ * Secrets are the one thing taken out: mail can carry a token, and none is written to
+ * disk outside ~/.orbit/secrets.env and tokens/. The Gmail reads are recorded as
+ * observations even when the run failed: they are what the founder's mail was read for.
+ * Redacted like the tools server's output, so a quote of a secret never verifies.
+ */
+export function keepRunOutput(db: DB, runId: string, rawPath: string, result: AgentRunResult): void {
+  const secrets = secretValues()
+  writeFileSync(rawPath, result.raw ? redactSecrets(result.raw, secrets) + "\n" : "")
+  for (const t of result.tools) {
+    const tool = GMAIL_OBSERVATION[t.name]
+    if (tool) recordObservation(db, runId, tool, t.input, redactSecrets(t.output, secrets))
+  }
+}
+
+/** What the validator needs from a finished run: its observations, Gmail threads, and the answer with Gmail citations resolved. */
+export function readRun(
+  db: DB,
+  runId: string,
+  json: unknown,
+): { rows: ObservationRow[]; json: unknown; observations: Map<string, string>; threadIds: Set<string> } {
+  const rows = observations(db, runId)
+  const gmail = rows
+    .filter((o) => o.tool.startsWith("gmail."))
+    .map((o) => ({ id: o.id, output: o.output, threads: threadIdsIn({ output: o.output, name: o.tool }) }))
+  return {
+    rows,
+    json: resolveGmailCitations(json, gmail),
+    observations: new Map(rows.map((o) => [o.id, o.output])),
+    threadIds: new Set(gmail.flatMap((g) => g.threads)),
+  }
+}
+
 /**
  * The run's only MCP server: Orbit's tools, launched with this checkout's tsx. tsx is
  * passed as a resolved file URL because a bare "tsx" resolves against the working
- * directory, which is the venture's folder, not this repo.
+ * directory, which is the venture's folder, not this repo. `folder` narrows the tools to
+ * one of the venture's repos.
  */
-export function mcpConfig(runId: string, ventureId: string): { mcpServers: { orbit: { command: string; args: string[] } } } {
+export function mcpConfig(runId: string, ventureId: string, folder?: string): { mcpServers: { orbit: { command: string; args: string[] } } } {
   const repo = repoRoot()
   // Resolved from the repo, not from this file: a bundled import.meta.url resolves nothing.
   // createRequire comes from getBuiltinModule so the Next bundler does not recognise the
@@ -294,7 +337,10 @@ export function mcpConfig(runId: string, ventureId: string): { mcpServers: { orb
   const cli = join(repo, "packages", "cli", "src", "cli.ts")
   return {
     mcpServers: {
-      orbit: { command: process.execPath, args: ["--import", tsx, cli, "agent-tools", "--run", runId, "--venture", ventureId] },
+      orbit: {
+        command: process.execPath,
+        args: ["--import", tsx, cli, "agent-tools", "--run", runId, "--venture", ventureId, ...(folder !== undefined ? ["--folder", folder] : [])],
+      },
     },
   }
 }

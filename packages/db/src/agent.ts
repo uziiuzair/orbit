@@ -156,8 +156,9 @@ export function lastSuccessfulRun(db: DB, ventureId: string): AgentRunRow | null
 }
 
 /**
- * Retention: keep what each venture's latest brief cites plus everything from
- * its last few runs; delete the rest. Returns the number of rows deleted.
+ * Retention: keep what each venture's latest brief cites, what each issue's latest
+ * Dig cites, and everything from each venture's last few runs; delete the rest.
+ * Returns the number of rows deleted.
  */
 export function pruneObservations(db: DB): number {
   return db.transaction(() => {
@@ -178,6 +179,14 @@ export function pruneObservations(db: DB): number {
       if (raw) for (const id of JSON.parse(raw) as string[]) keep.add(id)
       for (const id of recent.all(v) as string[]) keep.add(id)
     }
+    const digs = db
+      .prepare(
+        `SELECT valid_json FROM dig d
+         WHERE d.id = (SELECT id FROM dig WHERE issue_id = d.issue_id ORDER BY created_at DESC, id DESC LIMIT 1)`
+      )
+      .pluck()
+      .all() as string[]
+    for (const json of digs) for (const id of citedIds(JSON.parse(json))) keep.add(id)
     const del = db.prepare("DELETE FROM observation WHERE id = ?")
     let n = 0
     for (const id of db.prepare("SELECT id FROM observation").pluck().all() as string[]) {
@@ -185,4 +194,13 @@ export function pruneObservations(db: DB): number {
     }
     return n
   })()
+}
+
+/** Every observation_id a validated result cites, wherever it sits in the shape. */
+function citedIds(v: unknown): string[] {
+  if (Array.isArray(v)) return v.flatMap(citedIds)
+  if (v === null || typeof v !== "object") return []
+  const o = v as Record<string, unknown>
+  const own = typeof o.observation_id === "string" ? [o.observation_id] : []
+  return [...own, ...Object.values(o).flatMap(citedIds)]
 }

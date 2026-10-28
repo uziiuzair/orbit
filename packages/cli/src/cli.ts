@@ -2,10 +2,10 @@
 import { execFileSync } from "node:child_process"
 import { Command } from "commander"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
-import { createToolsServer, rootsFor, runBriefing } from "@orbit/agent"
+import { createToolsServer, rootsFor, runBriefing, runDig } from "@orbit/agent"
 import { loadVentures } from "@orbit/attribute"
-import { latestBrief, open, openReadonly, utcDate } from "@orbit/db"
-import { connectGa, readSecret } from "@orbit/collectors"
+import { latestBrief, open, openReadonly, utcDate, type DigRow } from "@orbit/db"
+import { connectGa, readSecret, repoFolders } from "@orbit/collectors"
 import { loadConfig, runAll, runStage, STAGES, startDaemon, type Stage } from "@orbit/daemon"
 import { doctor } from "./doctor.ts"
 import { init } from "./init.ts"
@@ -131,6 +131,32 @@ program
     if (r.status !== "ok") process.exitCode = 1
   })
 
+program
+  .command("dig")
+  .description("dig into one issue now and print the validated result")
+  .argument("<issue>", "issue id")
+  .action(async (issueId: string) => {
+    const r = await runDig(issueId)
+    const db = openReadonly()
+    const run = r.runId
+      ? (db.prepare("SELECT model, turns, cost_usd FROM agent_run WHERE id = ?").get(r.runId) as
+          | { model: string | null; turns: number | null; cost_usd: number | null }
+          | undefined)
+      : undefined
+    const dig = r.digId ? (db.prepare("SELECT * FROM dig WHERE id = ?").get(r.digId) as DigRow | undefined) : undefined
+    db.close()
+    console.log(`status   ${r.status}${r.error ? `: ${r.error}` : ""}`)
+    console.log(`run      ${r.runId ?? "-"}  model ${run?.model ?? "-"}  turns ${run?.turns ?? "-"}  cost $${run?.cost_usd?.toFixed(2) ?? "-"}`)
+    if (dig) {
+      const report = JSON.parse(dig.report) as { checked: number; dropped: number; downgraded: number; ids_rejected: string[]; reasons: string[] }
+      console.log(`dig      ${dig.id}`)
+      console.log(`report   checked ${report.checked}, dropped ${report.dropped}, downgraded ${report.downgraded}, ids rejected ${report.ids_rejected.length}`)
+      for (const reason of report.reasons) console.log(`         ${reason}`)
+      console.log(JSON.stringify(JSON.parse(dig.valid_json), null, 2))
+    }
+    if (r.status !== "ok") process.exitCode = 1
+  })
+
 // Spawned by the agent runner as the headless run's only MCP server. stdout carries the
 // MCP protocol and nothing else, so every message here goes to stderr.
 program
@@ -138,7 +164,8 @@ program
   .description("serve the agent's contained tools over stdio for one run")
   .requiredOption("--run <id>", "agent_run id the observations belong to")
   .requiredOption("--venture <id>", "venture whose folders the run may read")
-  .action(async (opts: { run: string; venture: string }) => {
+  .option("--folder <path>", "narrow the run to this one of the venture's repo folders")
+  .action(async (opts: { run: string; venture: string; folder?: string }) => {
     const venture = loadVentures().find((v) => v.id === opts.venture)
     if (!venture) return program.error(`unknown venture "${opts.venture}"`)
     const db = open()
@@ -147,7 +174,11 @@ program
       db.close()
       return program.error(`unknown run "${opts.run}" for venture "${venture.id}"`)
     }
-    const roots = rootsFor(venture)
+    if (opts.folder !== undefined && !repoFolders(venture.folders).includes(opts.folder)) {
+      db.close()
+      return program.error(`folder "${opts.folder}" is not one of venture "${venture.id}"'s repo folders`)
+    }
+    const roots = rootsFor(opts.folder !== undefined ? { ...venture, folders: [opts.folder] } : venture)
     if (roots.length === 0) {
       db.close()
       return program.error(`venture "${venture.id}" has no repo folders to read`)

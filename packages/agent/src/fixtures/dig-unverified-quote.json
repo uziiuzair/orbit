@@ -1,0 +1,14 @@
+{
+  "status": "looks_done",
+  "status_line": {
+    "text": "The term sheet was signed and sent on Thursday.",
+    "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "signed term sheet attached, sent Thursday" }]
+  },
+  "latest": [
+    {
+      "text": "The p2-studio lane merged.",
+      "sources": [{ "observation_id": "01JBR00000000000000000GT01", "quote": "Merge lane/p2-studio" }]
+    }
+  ],
+  "next_step": null
+}

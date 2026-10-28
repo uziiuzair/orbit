@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { briefingJsonSchema } from "./schema.ts"
-import { validateBriefing, type ValidationContext } from "./validate.ts"
+import { briefingJsonSchema, digJsonSchema } from "./schema.ts"
+import { validateBriefing, validateDig, type ValidationContext } from "./validate.ts"
 
 // What a run recorded, keyed by observation id. The text is what the tools returned
 // after the "[obs:<id>] " prefix, which is what the validator checks quotes against.
@@ -215,5 +215,72 @@ describe("validateBriefing", () => {
     expect(over.report.reasons).toContain(`headline: ${long.length} characters, longer than 110`)
     const short = validateBriefing({ ...EMPTY, headline: { text: "Milega's studio pages load in 1.2 s.", hot: "", waiting_count: 0, sources: [source] } }, ctx())
     expect(short.report.reasons).toEqual([])
+  })
+})
+
+// A Dig run sees only its own observations; GA is recorded by some other run here.
+const digCtx = () => ({ observations: new Map([...ctx().observations].filter(([id]) => id !== GA)) })
+const digFixture = (name: string): unknown =>
+  JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", `dig-${name}.json`), "utf8"))
+
+describe("digJsonSchema", () => {
+  it("is strict everywhere and avoids what --json-schema rejects", () => {
+    const text = JSON.stringify(digJsonSchema)
+    for (const banned of ["$ref", "$defs", "$schema", "minimum", "maximum", "oneOf", "allOf"]) expect(text).not.toContain(banned)
+    expect(text).not.toContain('"additionalProperties":true')
+  })
+})
+
+describe("validateDig", () => {
+  it("keeps a verified dig", () => {
+    const { valid, report } = validateDig(digFixture("verified"), digCtx())
+    expect(valid.status).toBe("open")
+    expect(valid.status_line).toEqual({
+      text: "The investor still wants the signed term sheet by Friday.",
+      sources: [{ observation_id: MAIL, quote: "send the signed term sheet by Friday?", verified: true }],
+    })
+    expect(valid.latest).toHaveLength(1)
+    expect(valid.next_step?.text).toBe("Send the signed term sheet.")
+    expect(report).toEqual({ checked: 3, dropped: 0, downgraded: 0, ids_rejected: [], reasons: [] })
+  })
+
+  it("rejects invented observation ids and drops what they carried", () => {
+    const { valid, report } = validateDig(digFixture("invented-id"), digCtx())
+    expect(valid.status).toBe("open")
+    expect(valid.latest).toEqual([])
+    expect(valid.next_step).toBeNull()
+    expect(report.ids_rejected.sort()).toEqual(["01JBR0000000000000000FAKE1", "01JBR0000000000000000FAKE2"])
+    expect(report.dropped).toBe(2)
+  })
+
+  it("drops a dig sentence citing an observation from another run", () => {
+    const { valid, report } = validateDig(digFixture("other-run"), digCtx())
+    expect(valid.latest.map((l) => l.text)).toEqual(["The p2-studio lane merged."])
+    expect(report.ids_rejected).toEqual([GA])
+    expect(report.reasons.join("\n")).toContain(`latest[0]: cites ${GA}, which this run never recorded`)
+  })
+
+  it("makes status unclear when the status line does not verify", () => {
+    const { valid, report } = validateDig(digFixture("unverified-quote"), digCtx())
+    expect(valid.status).toBe("unclear")
+    expect(valid.status_line).toEqual({ text: "", sources: [] })
+    expect(valid.latest).toHaveLength(1)
+    expect(report.downgraded).toBe(1)
+    expect(report.reasons).toContain(`status_line: quote not found in ${MAIL}`)
+  })
+
+  it("strips em-dashes from dig text", () => {
+    const { valid } = validateDig(digFixture("em-dash"), digCtx())
+    const text = [valid.status_line.text, ...valid.latest.map((l) => l.text), valid.next_step?.text ?? ""].join("\n")
+    expect(text).not.toMatch(/[\u2014\u2013]/)
+    expect(valid.status_line.text).toBe("Still open, the investor wants the term sheet by Friday.")
+    expect(valid.latest[0]!.text).toBe("Pages got faster: about 1.2 s now.")
+    expect(valid.next_step!.text).toBe("Next, send the term sheet.")
+  })
+
+  it("rejects a dig that does not match the schema", () => {
+    const { valid, report } = validateDig({ status: "done" }, digCtx())
+    expect(valid).toEqual({ status: "unclear", status_line: { text: "", sources: [] }, latest: [], next_step: null })
+    expect(report.reasons[0]).toMatch(/^schema: dig rejected/)
   })
 })

@@ -89,7 +89,7 @@ export interface ValidSource {
 
 // The briefing after validation: same shape, every source carrying whether its quote was
 // found in the recorded output.
-type WithValidSources<T> = T extends { observation_id: string; quote: string }
+export type WithValidSources<T> = T extends { observation_id: string; quote: string }
   ? ValidSource
   : T extends Array<infer U>
     ? Array<WithValidSources<U>>
@@ -98,3 +98,27 @@ type WithValidSources<T> = T extends { observation_id: string; quote: string }
       : T
 
 export type ValidBriefing = WithValidSources<RawBriefing>
+
+// A Dig: one issue looked into by a short, read-only run. Same citation rules as a
+// briefing; the validator turns an unsupported status into "unclear".
+export const DigResult = z.strictObject({
+  status: z.enum(["open", "looks_done", "unclear"]),
+  status_line: z.strictObject({
+    text: z.string().describe("where the issue stands: one short sentence"),
+    sources,
+  }),
+  latest: z
+    .array(z.strictObject({ text: z.string().describe("one short paragraph on what happened lately"), sources }))
+    .max(4)
+    .describe("at most 4 short paragraphs, newest first"),
+  next_step: z
+    .strictObject({ text: z.string().describe("the one next step: one short sentence"), sources })
+    .nullable(),
+})
+
+export type RawDig = z.infer<typeof DigResult>
+
+const { $schema: _digDraft, ...digSchema } = z.toJSONSchema(DigResult)
+export const digJsonSchema: object = digSchema
+
+export type ValidDig = WithValidSources<RawDig>

@@ -1,5 +1,5 @@
 import type { AgentTrigger } from "@orbit/db"
-import { BriefingQueue } from "@orbit/agent/queue"
+import { BriefingQueue, DIG_PREFIX } from "@orbit/agent/queue"
 import { loadConfig } from "@orbit/daemon/config"
 import { loadVentures } from "@orbit/attribute"
 import { latestBrief, open, pruneObservations, type DB } from "@orbit/db"
@@ -16,15 +16,16 @@ declare global {
 }
 
 export function briefingQueue(): BriefingQueue {
-  globalThis.__orbitQueue ??= new BriefingQueue(async (id, trigger) => {
-    const { runBriefing } = await import("@orbit/agent")
+  globalThis.__orbitQueue ??= new BriefingQueue(async (key, trigger) => {
+    const { runBriefing, runDig } = await import("@orbit/agent")
     let timeoutMs = 600_000
     try {
       timeoutMs = loadConfig().agent.timeoutMs
     } catch {
       // A bad config fails the run itself; the watchdog just keeps its default.
     }
-    return guardedRun(id, trigger, runBriefing, timeoutMs + WATCHDOG_SLACK_MS)
+    if (key.startsWith(DIG_PREFIX)) return watched(`dig for ${key.slice(DIG_PREFIX.length)}`, runDig(key.slice(DIG_PREFIX.length)), timeoutMs + WATCHDOG_SLACK_MS)
+    return guardedRun(key, trigger, runBriefing, timeoutMs + WATCHDOG_SLACK_MS)
   })
   return globalThis.__orbitQueue
 }
@@ -48,13 +49,18 @@ export async function guardedRun(
     console.log(`[orbit] skipped ${trigger} briefing for ${id}: ${venture ? "not tracked" : "no longer in ventures.yml"}`)
     return "skipped"
   }
+  return watched(`briefing for ${id}`, run(id, trigger), watchdogMs)
+}
+
+/** Rejects when `run` has not settled within watchdogMs, so it cannot block the queue forever. */
+async function watched<T>(what: string, run: Promise<T>, watchdogMs: number): Promise<T> {
   let timer: NodeJS.Timeout | undefined
   const watchdog = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`briefing for ${id} did not finish within ${Math.round(watchdogMs / 1000)}s`)), watchdogMs)
+    timer = setTimeout(() => reject(new Error(`${what} did not finish within ${Math.round(watchdogMs / 1000)}s`)), watchdogMs)
     timer.unref?.()
   })
   try {
-    return await Promise.race([run(id, trigger), watchdog])
+    return await Promise.race([run, watchdog])
   } finally {
     clearTimeout(timer)
   }

@@ -1,0 +1,17 @@
+{
+  "status": "open",
+  "status_line": {
+    "text": "The investor still wants the signed term sheet by Friday.",
+    "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "send the signed term sheet by Friday?" }]
+  },
+  "latest": [
+    {
+      "text": "The p2-studio lane merged and pages now load in about 1.2 s.",
+      "sources": [{ "observation_id": "01JBR00000000000000000GT01", "quote": "pages from about 3 s to 1.2 s" }]
+    }
+  ],
+  "next_step": {
+    "text": "Send the signed term sheet.",
+    "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "Subject: Term sheet" }]
+  }
+}

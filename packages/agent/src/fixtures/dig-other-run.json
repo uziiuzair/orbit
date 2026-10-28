@@ -1,0 +1,18 @@
+{
+  "status": "open",
+  "status_line": {
+    "text": "The investor still wants the signed term sheet by Friday.",
+    "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "send the signed term sheet by Friday?" }]
+  },
+  "latest": [
+    {
+      "text": "Visitors rose 48% week on week.",
+      "sources": [{ "observation_id": "01JBR00000000000000000GA01", "quote": "week on week +48%" }]
+    },
+    {
+      "text": "The p2-studio lane merged.",
+      "sources": [{ "observation_id": "01JBR00000000000000000GT01", "quote": "Merge lane/p2-studio" }]
+    }
+  ],
+  "next_step": null
+}

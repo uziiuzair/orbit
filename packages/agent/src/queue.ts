@@ -5,6 +5,9 @@ export const QUIET_MS = 20 * 60_000
 
 export type QueueStatus = "idle" | "queued" | "running"
 
+/** Queue keys for Digs; anything else is a venture id. */
+export const DIG_PREFIX = "dig:"
+
 /**
  * One agent run at a time, for the whole machine: a run spends model usage and spawns a
  * CLI, so ventures wait their turn. A queued venture absorbs further triggers (one run
@@ -12,6 +15,8 @@ export type QueueStatus = "idle" | "queued" | "running"
  * queues exactly one follow-up, because the run may have read before the new activity.
  * A run that throws is logged and never stops the queue. In-process and in-memory by
  * design: nothing is promised across a restart, the nightly job finds stale briefs again.
+ * Digs share the queue under "dig:<issue id>" keys: a click beats a background trigger,
+ * so a waiting Dig runs next, but never stops a run already going.
  */
 export class BriefingQueue {
   private readonly waiting = new Map<string, AgentTrigger>()
@@ -66,16 +71,26 @@ export class BriefingQueue {
     for (const id of all) this.enqueue(id, "weekly")
   }
 
-  status(ventureId: string): QueueStatus {
-    if (this.running === ventureId) return "running"
-    return this.waiting.has(ventureId) ? "queued" : "idle"
+  /** Dig into one issue. Already waiting or running: absorbed, the one run answers both clicks. */
+  dig(issueId: string): void {
+    const key = DIG_PREFIX + issueId
+    if (this.running === key || this.waiting.has(key)) return
+    this.waiting.set(key, "dig")
+    this.pump()
+  }
+
+  /** A venture id, or a "dig:<issue id>" key. */
+  status(key: string): QueueStatus {
+    if (this.running === key) return "running"
+    return this.waiting.has(key) ? "queued" : "idle"
   }
 
   private pump(): void {
     if (this.running !== null) return
-    const next = this.waiting.entries().next()
-    if (next.done) return
-    const [id, trigger] = next.value
+    const dig = [...this.waiting].find(([k]) => k.startsWith(DIG_PREFIX))
+    const next = dig ?? this.waiting.entries().next().value
+    if (next === undefined) return
+    const [id, trigger] = next
     this.waiting.delete(id)
     this.running = id
     void Promise.resolve()
