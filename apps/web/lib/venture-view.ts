@@ -1,8 +1,11 @@
 import type { ValidBriefing, ValidSource } from "@orbit/agent"
-import type { Lane, LaneGraph, LaneState, RepoFacts } from "@orbit/collectors"
+import { isFactsRepeat, type Lane, type LaneGraph, type LaneState, type RepoFacts, type SourceRef, type WaitingItem } from "@orbit/collectors"
 import type { ObservationRow } from "@orbit/db"
 import { threadSummaries, type GmailThread } from "@orbit/llm/gmail"
 import { age, daysSince } from "./orbit-layout.ts"
+
+export { factsToWaiting } from "@orbit/collectors"
+export type { SourceRef, WaitingItem } from "@orbit/collectors"
 
 /**
  * The venture page's words when there is no briefing to supply them. Pure and
@@ -13,28 +16,6 @@ import { age, daysSince } from "./orbit-layout.ts"
  * that every link and label beside them is built by code from what was
  * recorded, never from what the model wrote.
  */
-
-export interface SourceRef {
-  /** Where it came from, in full: a path:line, a command, an email subject. */
-  label: string
-  /** The short form printed on the marker; the label when absent. */
-  mark?: string
-  href: string | null
-  quote: string | null
-  /** False when the validator did not find the quote in the recorded output. */
-  verified?: boolean
-}
-
-export interface WaitingItem {
-  key: string
-  title: string
-  context: string
-  kind: "decide" | "approve" | "push" | "reply" | "risk"
-  sources: SourceRef[]
-  origin: "facts" | "agent"
-  /** The branch or worktree a facts item is about, so the agent's copy of it can be told apart. */
-  subject?: string
-}
 
 export interface Sentence {
   before: string
@@ -73,67 +54,6 @@ const folderName = (path: string) => path.replace(/\/+$/, "").split("/").at(-1) 
 export function windowDays(graph: LaneGraph): number {
   const span = Date.parse(graph.now) - Date.parse(graph.window_start)
   return Math.max(1, Math.round(span / DAY_MS))
-}
-
-export function factsToWaiting(facts: RepoFacts[]): WaitingItem[] {
-  // One repo is the common case; only a venture with several needs each title
-  // to say which repo it means.
-  const many = facts.length > 1
-  const inRepo = (f: RepoFacts) => (many ? ` in ${f.repo}` : "")
-  const gitSource = (f: RepoFacts, quote: string | null = null): SourceRef => ({ label: `git · ${f.repo}`, href: null, quote })
-
-  const push: WaitingItem[] = []
-  const risk: WaitingItem[] = []
-  const decide: WaitingItem[] = []
-  for (const f of facts) {
-    if (f.unpushed === null) {
-      push.push({
-        key: `${f.repo}:no-remote`,
-        title: `${f.trunk} has no remote${inRepo(f)}`,
-        context: "Nothing on it has left this Mac. A lost or wiped disk takes all of it.",
-        kind: "push",
-        sources: [gitSource(f, `${f.trunk} has no upstream branch`)],
-        origin: "facts",
-        subject: f.trunk,
-      })
-    } else if (f.unpushed > 0) {
-      push.push({
-        key: `${f.repo}:push`,
-        title: `Push ${f.trunk}${inRepo(f)}`,
-        context: `${plural(f.unpushed, "commit is", "commits are")} only on this Mac.`,
-        kind: "push",
-        sources: [gitSource(f, `${f.trunk} is ${plural(f.unpushed, "commit", "commits")} ahead of its upstream`)],
-        origin: "facts",
-        subject: f.trunk,
-      })
-    }
-    for (const d of f.dirty) {
-      const where = folderName(d.worktree)
-      risk.push({
-        key: `${f.repo}:dirty:${d.worktree}`,
-        title: `Uncommitted work in ${where}`,
-        context: `${plural(d.files, "uncommitted file", "uncommitted files")} in ${where}`,
-        kind: "risk",
-        sources: [gitSource(f, d.worktree)],
-        origin: "facts",
-        subject: where,
-      })
-    }
-    for (const w of f.removable_worktrees) {
-      decide.push({
-        key: `${f.repo}:removable:${w}`,
-        title: `Remove the merged worktree ${folderName(w)}?`,
-        context: `Its branch is already in ${f.trunk}. The folder is still on disk and can go once you are sure.`,
-        kind: "decide",
-        sources: [gitSource(f, w)],
-        origin: "facts",
-        subject: folderName(w),
-      })
-    }
-  }
-  // Unpushed work is the costliest to ignore, then work not yet committed,
-  // then housekeeping.
-  return [...push, ...risk, ...decide]
 }
 
 export function fallbackSentence(name: string, graph: LaneGraph, waiting: WaitingItem[]): Sentence {
@@ -344,13 +264,6 @@ export function sourceRefs(sources: ValidSource[], obs: Map<string, ObservationR
   })
 }
 
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-
-/** Whether `text` names `subject` as a whole token (a branch, a worktree folder). */
-function names(text: string, subject: string): boolean {
-  return new RegExp(`(^|[^\\w/.-])${escapeRe(subject)}($|[^\\w/-])`, "i").test(text)
-}
-
 /**
  * What waits on the founder: git's facts first, since code checked them, then
  * the agent's items. An agent item that repeats a facts item (same kind,
@@ -366,7 +279,7 @@ export function mergeWaiting(
   const unpushed = facts.some((f) => f.kind === "push")
   const fromAgent = agent
     .filter((a) => a.kind !== "push" || unpushed)
-    .filter((a) => !facts.some((f) => f.kind === a.kind && f.subject && names(`${a.title} ${a.context}`, f.subject)))
+    .filter((a) => !isFactsRepeat(facts, a))
     .map(
       (a, i): WaitingItem => ({
         key: `agent:${i}:${a.title}`,
