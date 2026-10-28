@@ -173,6 +173,25 @@ describe("waiting items as issues", () => {
     }
   })
 
+  it("readIssue still opens the panel when the Fix preview throws, and says so once", () => {
+    readVenturePage("app")
+    // A config.json that does not parse makes previewFix throw.
+    writeFileSync(join(home, "orbit", "config.json"), "{ not json")
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const view = readIssue("app", "facts:app:app:no-remote")
+      expect(view).toMatchObject({
+        issue: { id: "facts:app:app:no-remote" },
+        fixPlan: { target: "copy", repo: null, brief: null, sentence: expect.stringMatching(/^Orbit could not work out where Fix would open\./) },
+      })
+      expect(view!.folders).toEqual([join(home, "app")])
+      expect(error).toHaveBeenCalledTimes(1)
+      expect(String(error.mock.calls[0]![0])).toMatch(/^orbit: could not preview Fix for facts:app:app:no-remote: /)
+    } finally {
+      error.mockRestore()
+    }
+  })
+
   it("readIssue gives the issue with its history, and null for an unknown or another venture's issue", () => {
     readVenturePage("app")
     const db = open()

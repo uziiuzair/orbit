@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { ValidBriefing, ValidDig, ValidSource, ValidationReport } from "@orbit/agent"
-import { previewFix, type OpenTarget } from "@orbit/agent/fix"
+import { previewFix, ventureFolders, type FixPreview, type OpenTarget } from "@orbit/agent/fix"
 import { renderHandoff } from "@orbit/agent/handoff"
 import { factsIssueInputs } from "@orbit/agent/issues"
 import {
@@ -453,11 +453,11 @@ export function readIssue(ventureId: string, issueId: string): IssueView | null 
     },
   }))
 
-  const preview = previewFix(issue, venture)
+  const preview = safePreview(issue, venture)
   const sentences = Object.fromEntries(
     Object.entries(preview.places).map(([folder, place]) => [folder, fixPreviewSentence(preview.target, place)]),
   )
-  const shown = preview.repo ?? preview.folders[0] ?? null
+  const shown = preview.failed ? null : (preview.repo ?? preview.folders[0] ?? null)
   const latest = sightings[0]
   let brief: string | null = null
   if (shown) {
@@ -489,13 +489,40 @@ export function readIssue(ventureId: string, issueId: string): IssueView | null 
     folders: preview.folders,
     fixPlan: {
       target: preview.target,
-      sentence: shown ? (sentences[shown] ?? "") : "",
+      sentence: preview.failed ?? (shown ? (sentences[shown] ?? "") : ""),
       hint: preview.hint,
       repo: preview.repo,
       sentences,
       brief,
     },
     digCost: median(costs),
+  }
+}
+
+/**
+ * Where a Fix would open, or, when that cannot be worked out (a config that does not
+ * parse, a repo git cannot read), a copy plan and the sentence saying so: the panel
+ * still opens and Fix can still be tried. `failed` is that sentence.
+ */
+function safePreview(issue: IssueRow, venture: VentureConfig): FixPreview & { failed: string | null } {
+  try {
+    return { ...previewFix(issue, venture), failed: null }
+  } catch (e) {
+    console.error(`orbit: could not preview Fix for ${issue.id}: ${e instanceof Error ? e.message : String(e)}`)
+    let folders: string[] = []
+    try {
+      folders = ventureFolders(venture)
+    } catch {
+      // No folders to offer; Fix picks its own when clicked.
+    }
+    return {
+      target: "copy",
+      hint: null,
+      folders,
+      repo: null,
+      places: {},
+      failed: "Orbit could not work out where Fix would open. Fix can still be tried, and will say what went wrong.",
+    }
   }
 }
 

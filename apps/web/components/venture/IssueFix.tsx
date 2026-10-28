@@ -70,7 +70,8 @@ export default function IssueFix({
   const asked = outcome !== null && "error" in outcome && outcome.error === PICK
   const picking = (plan.repo === null || asked) && folders.length > 1
   const shown = folder ?? (picking ? null : (folders[0] ?? null))
-  const sentence = shown ? (plan.sentences[shown] ?? plan.sentence) : null
+  // No folder yet: only a sentence the plan gives without one (a preview that failed) is shown.
+  const sentence = shown ? (plan.sentences[shown] ?? plan.sentence) : plan.sentence || null
 
   const fix = () => {
     setCopied(false)
