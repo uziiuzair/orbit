@@ -61,7 +61,10 @@ const DEFAULT_OPEN_LIMIT = 20
  * A non-null list resolves that origin's open issues that are absent from it.
  * Returns the issue id for each input, in order (new agent issues get a fresh ULID).
  * Everything is scoped to ventureId: an agent id that belongs to another venture
- * or to a facts issue is treated as unknown. Facts sightings use source "facts";
+ * or to a facts issue is treated as unknown. Facts ids are `facts:<ventureId>:<key>`;
+ * a facts input whose id is owned by another venture is skipped (no writes, its id is
+ * still returned), and a facts input with a null id is skipped (returns "" at its position).
+ * Facts sightings use source "facts";
  * agent sightings use the call's source (e.g. "brief:<run id>").
  */
 export function recordIssues(
@@ -72,6 +75,7 @@ export function recordIssues(
   const at = rfc3339(now)
 
   const find = db.prepare("SELECT * FROM issue WHERE id = ? AND venture_id = ? AND origin = ?")
+  const byId = db.prepare("SELECT venture_id FROM issue WHERE id = ?")
   const insert = db.prepare(
     "INSERT INTO issue (id, venture_id, origin, kind, title, repo, first_seen, last_seen, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)"
   )
@@ -98,7 +102,9 @@ export function recordIssues(
       if (i.id !== null && done.has(i.id)) return done.get(i.id)!
       let id: string
       if (origin === "facts") {
-        if (i.id === null) throw new Error("facts issue input needs an id")
+        if (i.id === null) return "" // no id to track: skipped
+        const owner = byId.get(i.id) as { venture_id: string } | undefined
+        if (owner && owner.venture_id !== ventureId) return i.id // owned by another venture: skipped
         id = i.id
       } else {
         id = i.id !== null && find.get(i.id, ventureId, "agent") ? i.id : ulid()

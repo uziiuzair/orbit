@@ -117,6 +117,22 @@ describe("issue tracking", () => {
     expect(getIssue(db, "facts:orbit:push")!.title).toBe(push12.title)
   })
 
+  it("a facts id owned by another venture is skipped, not thrown", () => {
+    const db = open(":memory:")
+    recordIssues(db, { ventureId: "w", now: t(1), source: "facts", facts: [push12], agent: null })
+    const r = recordIssues(db, { ventureId: "v", now: t(2), source: "facts", facts: [{ ...push12, title: "mine" }], agent: null })
+    expect(r.facts).toEqual(["facts:orbit:push"])
+    expect(getIssue(db, "facts:orbit:push")).toMatchObject({ venture_id: "w", title: push12.title, last_seen: rfc3339(t(1)) })
+    expect(issueSightings(db, "facts:orbit:push")).toHaveLength(1)
+  })
+
+  it("a facts input with a null id is skipped", () => {
+    const db = open(":memory:")
+    const r = recordIssues(db, { ventureId: "v", now: t(1), source: "facts", facts: [{ ...push12, id: null }, push12], agent: null })
+    expect(r.facts).toEqual(["", "facts:orbit:push"])
+    expect(getIssue(db, "facts:orbit:push")).not.toBeNull()
+  })
+
   it("duplicate ids in one call are processed once and share an id", () => {
     const db = open(":memory:")
     const id = recordIssues(db, { ventureId: "v", now: t(1), source: "brief:r1", facts: null, agent: [agentIssue(null, "A")] }).agent[0]!
