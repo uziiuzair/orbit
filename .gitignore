@@ -10,3 +10,4 @@ secrets.env
 .remember/
 coverage/
 .superpowers/
+.claude
