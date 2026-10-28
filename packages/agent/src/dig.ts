@@ -63,14 +63,14 @@ export async function runDig(
         finishAgentRun(db, runId, { status: "failed", error, ...runStats(r) })
         return { status: "failed" as const, runId, digId: null, error }
       }
-      // Recorded first, whatever happens next: it is also how the issue's panel finds
-      // this run, to say why a Dig that did not finish failed. Redacted like every
-      // other read, since sightings carry text from mail and docs.
-      const sightings = issueSightings(db, issue.id).slice(0, SIGHTINGS_SHOWN)
-      const output = redactSecrets(issueOutput(issue, sightings), secretValues())
-      const issueObs = recordObservation(db, runId, "issue", { issue: issue.id }, output)
-      if (!release) return fail("another agent run is in progress")
       try {
+        // Recorded first, whatever happens next: it is also how the issue's panel finds
+        // this run, to say why a Dig that did not finish failed. Redacted like every
+        // other read, since sightings carry text from mail and docs.
+        const sightings = issueSightings(db, issue.id).slice(0, SIGHTINGS_SHOWN)
+        const output = redactSecrets(issueOutput(issue, sightings), secretValues())
+        const issueObs = recordObservation(db, runId, "issue", { issue: issue.id }, output)
+        if (!release) return fail("another agent run is in progress")
         const folders = repoFolders(venture.folders)
         if (folders.length === 0) return fail(`venture "${venture.id}" has no repo folders`)
         // The issue's own repo when it is still one of the venture's; otherwise all of them.
