@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
 export type PackageLayout = { root: string; kind: "installed" | "checkout" }
@@ -10,14 +10,15 @@ const NOT_FOUND = "Orbit could not find its own files. Reinstall with npm i -g @
  * Where Orbit's own files live: an npm install (package.json named @ooozzy/orbit beside
  * dist/cli.js) or a pnpm checkout (pnpm-workspace.yaml). Never derived from this module's
  * location: inside the Next server bundle that points into .next/server/chunks. Order:
- * ORBIT_PKG (the daemon sets it for its web child), the walk up for an install, ORBIT_REPO,
- * the walk up for a checkout. The walks start at `from` when given, else at the running
- * script's folder and then the working directory.
+ * ORBIT_PKG (the daemon sets it for its web child) when it holds dist/cli.js, the walk up
+ * for an install, ORBIT_REPO, the walk up for a checkout. The walks start at `from` when
+ * given, else at the running script's real folder (npm's bin/orbit is a symlink into the
+ * package) and then the working directory.
  */
 export function packageRoot(from?: string): PackageLayout {
   const pkg = process.env.ORBIT_PKG
-  if (pkg) return { root: resolve(pkg), kind: "installed" }
-  const starts = from !== undefined ? [resolve(from)] : [...(process.argv[1] ? [dirname(resolve(process.argv[1]))] : []), process.cwd()]
+  if (pkg && existsSync(join(pkg, "dist", "cli.js"))) return { root: resolve(pkg), kind: "installed" }
+  const starts = from !== undefined ? [resolve(from)] : [...(process.argv[1] ? [dirname(realOrResolved(process.argv[1]))] : []), process.cwd()]
   for (const start of starts) {
     const root = walkUp(start, isInstalled)
     if (root) return { root, kind: "installed" }
@@ -43,6 +44,15 @@ const ASSETS = {
 export function assetPath(name: "migrations" | "sandbox.sb" | "web"): string {
   const { root, kind } = packageRoot()
   return join(root, ...ASSETS[kind][name])
+}
+
+// Node keeps argv[1] as typed, symlinks included.
+function realOrResolved(p: string): string {
+  try {
+    return realpathSync(p)
+  } catch {
+    return resolve(p)
+  }
 }
 
 function walkUp(start: string, match: (dir: string) => boolean): string | null {

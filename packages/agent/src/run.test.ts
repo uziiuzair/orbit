@@ -762,8 +762,14 @@ describe("mcpConfig", () => {
   })
 
   it("keeps the checkout's tsx launch without ORBIT_PKG", () => {
-    expect(process.env.ORBIT_PKG).toBeUndefined()
-    const { command, args } = mcpConfig("run1", "app").mcpServers.orbit
+    const before = process.env.ORBIT_PKG
+    delete process.env.ORBIT_PKG
+    let command: string, args: string[]
+    try {
+      ;({ command, args } = mcpConfig("run1", "app").mcpServers.orbit)
+    } finally {
+      if (before !== undefined) process.env.ORBIT_PKG = before
+    }
     expect(command).toBe(process.execPath)
     expect(args[0]).toBe("--import")
     expect(args[1]).toMatch(/^file:\/\/.*\/tsx\/dist\/loader\.mjs$/)

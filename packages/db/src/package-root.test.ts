@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -56,6 +56,26 @@ describe("packageRoot", () => {
     const pkg = installed(join(base, "pkg"))
     process.env.ORBIT_PKG = pkg
     expect(packageRoot(join(repo, "packages", "x.ts"))).toEqual({ root: pkg, kind: "installed" })
+  })
+
+  it("falls through to discovery when ORBIT_PKG has no dist/cli.js", () => {
+    const repo = checkout(join(base, "repo"))
+    process.env.ORBIT_PKG = join(base, "stale")
+    expect(packageRoot(join(repo, "packages", "x.ts"))).toEqual({ root: repo, kind: "checkout" })
+  })
+
+  it("follows npm's bin symlink from argv[1] when `from` is omitted", () => {
+    const root = installed(join(base, "prefix", "lib", "node_modules", "@ooozzy", "orbit"))
+    mkdirSync(join(base, "prefix", "bin"))
+    const link = join(base, "prefix", "bin", "orbit")
+    symlinkSync("../lib/node_modules/@ooozzy/orbit/dist/cli.js", link)
+    const argv1 = process.argv[1]
+    process.argv[1] = link
+    try {
+      expect(packageRoot()).toEqual({ root, kind: "installed" })
+    } finally {
+      process.argv[1] = argv1!
+    }
   })
 
   it("finds a checkout by pnpm-workspace.yaml", () => {

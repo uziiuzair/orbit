@@ -112,7 +112,11 @@ const GMAIL_OBSERVATION: Record<string, string> = {
   [`${GMAIL}get_message`]: "gmail.message",
 }
 
-/** Orbit's own root, installed or a checkout: see packageRoot in @orbit/db. */
+/**
+ * Orbit's own root, installed or a checkout: see packageRoot in @orbit/db. An explicit
+ * `from` is the only place searched; unlike the old checkout-only walk, it no longer
+ * falls back to the working directory.
+ */
 export function repoRoot(from?: string): string {
   return packageRoot(from).root
 }
