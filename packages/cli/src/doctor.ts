@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from "node:child_process"
 import { existsSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { dbPath, open, orbitHome } from "@orbit/db"
+import { dbPath, open, orbitHome, packageRoot } from "@orbit/db"
 import { loadVentures, venturesPath } from "@orbit/attribute"
 import { loadConfig } from "@orbit/daemon"
 import { loadToken } from "@orbit/collectors"
@@ -49,6 +49,20 @@ async function claudeChecks(): Promise<Check[]> {
   return [{ name: "claude CLI", ok: true, detail: v.detail }, login]
 }
 
+/**
+ * How to rebuild the native module: npm built it for an install, pnpm for a checkout.
+ * Orbit failing to find its own files means it is not a checkout either.
+ */
+export function rebuildHint(): string {
+  let kind: "installed" | "checkout" = "installed"
+  try {
+    kind = packageRoot().kind
+  } catch {
+    // keep the npm hint
+  }
+  return kind === "installed" ? "npm rebuild -g better-sqlite3" : "pnpm rebuild better-sqlite3"
+}
+
 export async function doctor(): Promise<Check[]> {
   return [
     check("node >= 22", () => {
@@ -62,7 +76,7 @@ export async function doctor(): Promise<Check[]> {
         db.close()
         return "native module ok"
       } catch (e) {
-        throw new Error(`${(e as Error).message}; rebuild with: pnpm rebuild better-sqlite3`)
+        throw new Error(`${(e as Error).message}; rebuild with: ${rebuildHint()}`)
       }
     }),
     check("git on PATH", () => execFileSync("git", ["--version"], { encoding: "utf8" }).trim()),
