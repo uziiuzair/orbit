@@ -5,6 +5,7 @@ import { basename, delimiter, join, resolve } from "node:path"
 import { loadVentures, type VentureConfig } from "@orbit/attribute"
 import { computeLanes, factsIssueId, factsToWaiting, repoFolders, secretValues } from "@orbit/collectors"
 import { loadConfig } from "@orbit/daemon/config"
+import { claudeTrusted } from "@orbit/llm/claude-trust"
 import {
   expandHome,
   getIssue,
@@ -21,7 +22,8 @@ import type { ValidDig } from "./schema.ts"
 
 // Fix: write a hand-off brief and open a Claude Code session that starts from it, in
 // Conduit, in a Terminal window, or as a command to copy. Imported by server actions as
-// `@orbit/agent/fix`, so: no run.ts, dig.ts, @orbit/llm or MCP SDK here.
+// `@orbit/agent/fix`, so: no run.ts, dig.ts, the @orbit/llm CLI adapter or MCP SDK here
+// (only its dependency-free "@orbit/llm/claude-trust" reader).
 
 export type ShimVersion = "v2" | "v1" | null
 export type OpenTarget = "conduit" | "terminal" | "copy"
@@ -33,6 +35,9 @@ export interface OpenPlan {
   command: string
   hint: string | null
 }
+
+/** Printed by the Terminal or copied command when `claude` does not start the session. */
+export const FAILED_ECHO = `echo "Orbit: Claude Code could not start the fix session; see the message above."`
 
 const UPDATE_HINT = "Install or update Conduit's command line tool in Conduit Settings to open fixes there."
 export const OPEN_TIMEOUT_MS = 10_000
@@ -77,14 +82,24 @@ export function planOpen(input: {
   slug: string | null
   name: string
   briefPath: string
+  /**
+   * Claude Code has not been trusted in cwd: open plain `claude` there once so the
+   * founder can accept the trust dialog. No brief, no worktree, no prompt.
+   */
+  trustFirst?: boolean
 }): OpenPlan {
   const { mode, platform, shim, cwd, slug, name, briefPath } = input
+  const trustFirst = input.trustFirst === true
   // The brief's text never enters the command, only its path.
-  const command = `cd ${q(cwd)} && claude ${slug ? `--worktree ${q(slug)} ` : ""}"$(cat ${q(briefPath)})"`
+  const command = trustFirst
+    ? `cd ${q(cwd)} && claude`
+    : `cd ${q(cwd)} && claude ${slug ? `--worktree ${q(slug)} ` : ""}"$(cat ${q(briefPath)})" || ${FAILED_ECHO}`
   const wantsConduit = mode === "auto" || mode === "conduit"
 
   if (wantsConduit && shim?.version === "v2") {
-    const argv = [shim.path, cwd, "--agent", "claude", ...(slug ? ["--worktree", slug] : []), "--name", name, "--prompt-file", briefPath]
+    const argv = trustFirst
+      ? [shim.path, cwd, "--agent", "claude", "--name", `Trust: ${basename(input.repoPath)}`]
+      : [shim.path, cwd, "--agent", "claude", ...(slug ? ["--worktree", slug] : []), "--name", name, "--prompt-file", briefPath]
     return { target: "conduit", argv, command, hint: null }
   }
 
@@ -166,6 +181,18 @@ export interface FixDeps {
   readFile?: (p: string) => string | null
   conduitAppInstalled?: boolean
   now?: Date
+  /** Whether Claude Code has been trusted in a folder; defaults to reading ~/.claude.json. */
+  trusted?: (cwd: string) => boolean
+}
+
+/**
+ * Whether a Fix must open plain `claude` first: Claude Code is not trusted in cwd and
+ * the session would start with `--worktree` (a fresh worktree, or Conduit, which
+ * starts claude itself), which Claude Code refuses before the trust dialog.
+ */
+function needsTrust(cwd: string, worktree: boolean, target: OpenTarget, deps: FixDeps): boolean {
+  if (!worktree && target !== "conduit") return false
+  return !(deps.trusted ?? ((c: string) => claudeTrusted(c)))(cwd)
 }
 
 /** The folders a Fix can open in: the venture's git repos plus any literal folder that exists. */
@@ -222,11 +249,15 @@ export interface FixPreview {
   places: Record<string, FixPlace>
 }
 
-export type FixPlace =
+export type FixPlace = (
   | { kind: "new-worktree"; repo: string }
   | { kind: "main"; repo: string }
   | { kind: "worktree"; repo: string; worktree: string }
   | { kind: "folder"; repo: string }
+) & {
+  /** Claude Code is not trusted there yet: Fix opens plain `claude` once first. */
+  trustFirst?: true
+}
 
 /**
  * The same decisions startFixFor makes, for the Fix panel's sentence: which folder,
@@ -242,16 +273,6 @@ export function previewFix(issue: IssueRow, venture: VentureConfig, deps: FixDep
   } catch {
     repo = null
   }
-  const places: Record<string, FixPlace> = {}
-  for (const f of folders) {
-    const name = basename(f)
-    if (issue.origin === "facts") {
-      const cwd = factsCwd(issue, venture, f, now)
-      places[f] = cwd === f ? { kind: "main", repo: name } : { kind: "worktree", repo: name, worktree: basename(cwd) }
-    } else {
-      places[f] = existsSync(join(f, ".git")) ? { kind: "new-worktree", repo: name } : { kind: "folder", repo: name }
-    }
-  }
   const plan = planOpen({
     mode: loadConfig().fix.open,
     platform: deps.platform ?? process.platform,
@@ -263,14 +284,47 @@ export function previewFix(issue: IssueRow, venture: VentureConfig, deps: FixDep
     name: "",
     briefPath: "",
   })
+  const places: Record<string, FixPlace> = {}
+  for (const f of folders) {
+    const name = basename(f)
+    let place: FixPlace
+    let cwd = f
+    let worktree = false
+    if (issue.origin === "facts") {
+      cwd = factsCwd(issue, venture, f, now)
+      place = cwd === f ? { kind: "main", repo: name } : { kind: "worktree", repo: name, worktree: basename(cwd) }
+    } else {
+      worktree = existsSync(join(f, ".git"))
+      place = worktree ? { kind: "new-worktree", repo: name } : { kind: "folder", repo: name }
+    }
+    places[f] = needsTrust(cwd, worktree, plan.target, deps) ? { ...place, trustFirst: true } : place
+  }
   return { target: plan.target, hint: plan.hint, folders, repo, places }
 }
 
-export async function startFixFor(
-  issueId: string,
-  opts: { repoPath?: string },
-  deps: FixDeps = {},
-): Promise<{ handoffId: string; target: OpenTarget; command: string; hint: string | null; worktree: string | null }> {
+/** What a Fix click did: opened the session from a brief, or opened plain `claude` so trust can be accepted first. */
+export type FixResult =
+  | { outcome: "opened"; handoffId: string; target: OpenTarget; command: string; hint: string | null; worktree: string | null; repo: string }
+  | { outcome: "trust-first"; handoffId: null; target: OpenTarget; command: string; hint: string | null; worktree: null; repo: string }
+
+type PlanInput = Parameters<typeof planOpen>[0]
+
+/** Open a plan; a Conduit that fails falls back to Terminal, a Terminal that fails to a command to copy. */
+async function openWithFallback(base: Omit<PlanInput, "mode" | "shim" | "conduitAppInstalled">, first: OpenPlan, spawnFn: FixDeps["spawnFn"]): Promise<OpenPlan> {
+  let plan = first
+  let result = await executeOpen(plan, spawnFn)
+  if (!result.ok && plan.target === "conduit") {
+    const why = `Conduit did not open the fix: ${result.error}`
+    plan = { ...planOpen({ ...base, mode: "terminal", shim: null, conduitAppInstalled: false }), hint: why }
+    result = await executeOpen(plan, spawnFn)
+  }
+  if (!result.ok && plan.target === "terminal") {
+    plan = { target: "copy", argv: null, command: plan.command, hint: `Terminal did not open the fix: ${result.error}` }
+  }
+  return plan
+}
+
+export async function startFixFor(issueId: string, opts: { repoPath?: string }, deps: FixDeps = {}): Promise<FixResult> {
   const now = deps.now ?? new Date()
   const platform = deps.platform ?? process.platform
   const db = open()
@@ -282,10 +336,25 @@ export async function startFixFor(
 
     const repo = chooseFolder(issue, venture, opts.repoPath)
     const inPlace = issue.origin === "facts"
-    const handoffId = newRowId()
     const cwd = inPlace ? factsCwd(issue, venture, repo, now) : repo
-    const slug = inPlace || !existsSync(join(repo, ".git")) ? null : handoffSlug(issue.title, handoffId)
+    const worktree = !inPlace && existsSync(join(repo, ".git"))
+    const opener = {
+      mode: loadConfig().fix.open,
+      shim: findConduitShim(deps.pathEnv ?? process.env.PATH ?? "", deps.readFile),
+      conduitAppInstalled: deps.conduitAppInstalled ?? conduitApp(),
+    }
 
+    // Claude Code refuses --worktree in a folder it was never trusted in: open plain
+    // claude there first, and write no brief and no hand-off for it.
+    const target = planOpen({ ...opener, platform, repoPath: repo, cwd, slug: null, name: "", briefPath: "" }).target
+    if (needsTrust(cwd, worktree, target, deps)) {
+      const base = { platform, repoPath: repo, cwd, slug: null, name: "", briefPath: "", trustFirst: true }
+      const plan = await openWithFallback(base, planOpen({ ...base, ...opener }), deps.spawnFn)
+      return { outcome: "trust-first", handoffId: null, target: plan.target, command: plan.command, hint: plan.hint, worktree: null, repo }
+    }
+
+    const handoffId = newRowId()
+    const slug = worktree ? handoffSlug(issue.title, handoffId) : null
     const sightings = issueSightings(db, issue.id)
     const latestDig = issueDigs(db, issue.id)[0] ?? null
     const brief = renderHandoff(
@@ -304,29 +373,8 @@ export async function startFixFor(
     )
     const briefPath = writeHandoff(handoffId, brief)
 
-    const base = {
-      platform,
-      repoPath: repo,
-      cwd,
-      slug,
-      name: `Fix: ${shortTitle(issue.title)}`,
-      briefPath,
-    }
-    let plan = planOpen({
-      ...base,
-      mode: loadConfig().fix.open,
-      shim: findConduitShim(deps.pathEnv ?? process.env.PATH ?? "", deps.readFile),
-      conduitAppInstalled: deps.conduitAppInstalled ?? conduitApp(),
-    })
-    let result = await executeOpen(plan, deps.spawnFn)
-    if (!result.ok && plan.target === "conduit") {
-      const why = `Conduit did not open the fix: ${result.error}`
-      plan = { ...planOpen({ ...base, mode: "terminal", shim: null, conduitAppInstalled: false }), hint: why }
-      result = await executeOpen(plan, deps.spawnFn)
-    }
-    if (!result.ok && plan.target === "terminal") {
-      plan = { target: "copy", argv: null, command: plan.command, hint: `Terminal did not open the fix: ${result.error}` }
-    }
+    const base = { platform, repoPath: repo, cwd, slug, name: `Fix: ${shortTitle(issue.title)}`, briefPath }
+    const plan = await openWithFallback(base, planOpen({ ...base, ...opener }), deps.spawnFn)
 
     saveHandoff(db, {
       id: handoffId,
@@ -337,7 +385,7 @@ export async function startFixFor(
       worktree: slug,
       brief_path: briefPath,
     })
-    return { handoffId, target: plan.target, command: plan.command, hint: plan.hint, worktree: slug }
+    return { outcome: "opened", handoffId, target: plan.target, command: plan.command, hint: plan.hint, worktree: slug, repo }
   } finally {
     db.close()
   }

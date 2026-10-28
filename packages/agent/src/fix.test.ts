@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { EventEmitter } from "node:events"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
@@ -10,6 +10,9 @@ import { getIssue, issueHandoffs, open, recordIssues, type DB } from "@orbit/db"
 import { executeOpen, findConduitShim, planOpen, previewFix, startFixFor, type OpenPlan } from "./fix.ts"
 import { factsIssueInputs } from "./issues.ts"
 
+// What the Terminal or copied command prints when claude does not start the session.
+const FAIL = ` || echo "Orbit: Claude Code could not start the fix session; see the message above."`
+const FAIL_AS = ` || echo \\"Orbit: Claude Code could not start the fix session; see the message above.\\"`
 const HINT = "Install or update Conduit's command line tool in Conduit Settings to open fixes there."
 
 const base = {
@@ -63,7 +66,7 @@ describe("planOpen", () => {
       "/usr/local/bin/conduit", "/Users/u/orbit/.claude/worktrees/wt", "--agent", "claude",
       "--name", "Fix: Push main", "--prompt-file", "/Users/u/.orbit/handoffs/01X.md",
     ])
-    expect(inPlace.command).toBe(`cd '/Users/u/orbit/.claude/worktrees/wt' && claude "$(cat '/Users/u/.orbit/handoffs/01X.md')"`)
+    expect(inPlace.command).toBe(`cd '/Users/u/orbit/.claude/worktrees/wt' && claude "$(cat '/Users/u/.orbit/handoffs/01X.md')"${FAIL}`)
   })
 
   it("falls back to terminal on darwin with a v1 shim, with the update hint", () => {
@@ -73,7 +76,7 @@ describe("planOpen", () => {
     expect(p.argv).toEqual([
       "osascript",
       "-e",
-      `tell application "Terminal" to do script "cd '/Users/u/orbit' && claude --worktree 'fix-push-main-000001' \\"$(cat '/Users/u/.orbit/handoffs/01X.md')\\""`,
+      `tell application "Terminal" to do script "cd '/Users/u/orbit' && claude --worktree 'fix-push-main-000001' \\"$(cat '/Users/u/.orbit/handoffs/01X.md')\\"${FAIL_AS}"`,
       "-e",
       'tell application "Terminal" to activate',
     ])
@@ -94,7 +97,7 @@ describe("planOpen", () => {
         const p = planOpen({ mode, platform, shim: null, conduitAppInstalled: false, ...base })
         expect(p.target).toBe("copy")
         expect(p.argv).toBeNull()
-        expect(p.command).toBe(`cd '/Users/u/orbit' && claude --worktree 'fix-push-main-000001' "$(cat '/Users/u/.orbit/handoffs/01X.md')"`)
+        expect(p.command).toBe(`cd '/Users/u/orbit' && claude --worktree 'fix-push-main-000001' "$(cat '/Users/u/.orbit/handoffs/01X.md')"${FAIL}`)
       }
     }
     // copy is copy even with a v2 shim on darwin
@@ -105,7 +108,7 @@ describe("planOpen", () => {
     const name = `Fix: "x" $(rm -rf ~) \`y\``
     const p = planOpen({ mode: "terminal", platform: "darwin", shim: null, conduitAppInstalled: false,
       repoPath: "/Users/u/my repo", cwd: "/Users/u/my repo", slug: "fix-a-000001", name, briefPath: "/Users/u/.orbit/handoffs/01X.md" })
-    expect(p.command).toBe(`cd '/Users/u/my repo' && claude --worktree 'fix-a-000001' "$(cat '/Users/u/.orbit/handoffs/01X.md')"`)
+    expect(p.command).toBe(`cd '/Users/u/my repo' && claude --worktree 'fix-a-000001' "$(cat '/Users/u/.orbit/handoffs/01X.md')"${FAIL}`)
     expect(p.argv![2]).toContain(`cd '/Users/u/my repo'`)
     // the name never appears in the terminal command
     expect(p.argv!.join(" ")).not.toContain("rm -rf")
@@ -119,10 +122,37 @@ describe("planOpen", () => {
     // a single quote in a path is closed, escaped and reopened; AppleScript sees escaped quotes and backslashes
     const q = planOpen({ mode: "terminal", platform: "darwin", shim: null, conduitAppInstalled: false,
       repoPath: `/Users/u/it's \\ "here"`, cwd: `/Users/u/it's \\ "here"`, slug: null, name, briefPath: "/b.md" })
-    expect(q.command).toBe(`cd '/Users/u/it'\\''s \\ "here"' && claude "$(cat '/b.md')"`)
+    expect(q.command).toBe(`cd '/Users/u/it'\\''s \\ "here"' && claude "$(cat '/b.md')"${FAIL}`)
     expect(q.argv![2]).toBe(
-      `tell application "Terminal" to do script "cd '/Users/u/it'\\\\''s \\\\ \\"here\\"' && claude \\"$(cat '/b.md')\\""`,
+      `tell application "Terminal" to do script "cd '/Users/u/it'\\\\''s \\\\ \\"here\\"' && claude \\"$(cat '/b.md')\\"${FAIL_AS}"`,
     )
+  })
+
+  it("plans a trust-first open: plain claude in cwd, no brief, no worktree, no prompt", () => {
+    const trust = { ...base, trustFirst: true }
+    const t = planOpen({ mode: "terminal", platform: "darwin", shim: null, conduitAppInstalled: false, ...trust })
+    expect(t.target).toBe("terminal")
+    expect(t.command).toBe(`cd '/Users/u/orbit' && claude`)
+    expect(t.argv![2]).toBe(`tell application "Terminal" to do script "cd '/Users/u/orbit' && claude"`)
+    const c = planOpen({ mode: "copy", platform: "darwin", shim: v2, conduitAppInstalled: true, ...trust })
+    expect(c).toMatchObject({ target: "copy", argv: null, command: `cd '/Users/u/orbit' && claude` })
+    const k = planOpen({ mode: "auto", platform: "darwin", shim: v2, conduitAppInstalled: true, ...trust })
+    expect(k.target).toBe("conduit")
+    expect(k.argv).toEqual(["/usr/local/bin/conduit", "/Users/u/orbit", "--agent", "claude", "--name", "Trust: orbit"])
+  })
+
+  it("the fix command says so when claude does not start, and runs exactly what it means", () => {
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "orbit-cmd-")))
+    try {
+      const brief = join(d, "it's a \"brief\".md")
+      writeFileSync(brief, "hello")
+      const p = planOpen({ mode: "copy", platform: "linux", shim: null, conduitAppInstalled: false, repoPath: d, cwd: d, slug: null, name: "x", briefPath: brief })
+      // No claude on PATH: the shell reports it, then Orbit's line follows.
+      const out = execFileSync("/bin/sh", ["-c", `${p.command} 2>/dev/null`], { env: { PATH: "/usr/bin:/bin" }, encoding: "utf8" })
+      expect(out).toBe("Orbit: Claude Code could not start the fix session; see the message above.\n")
+    } finally {
+      rmSync(d, { recursive: true, force: true })
+    }
   })
 })
 
@@ -260,8 +290,8 @@ describe("startFixFor", () => {
     const r = await startFixFor(id, {}, { platform: "darwin", pathEnv: "", conduitAppInstalled: false, spawnFn: s.fn, now })
     expect(r.target).toBe("terminal")
     expect(r.worktree).toMatch(/^fix-pick-a-payments-provider-[a-z0-9]{6}$/)
-    expect(r.worktree!.endsWith(r.handoffId.slice(-6).toLowerCase())).toBe(true)
-    expect(r.command).toBe(`cd '${api}' && claude --worktree '${r.worktree}' "$(cat '${join(dir, "orbit", "handoffs", `${r.handoffId}.md`)}')"`)
+    expect(r.worktree!.endsWith(r.handoffId!.slice(-6).toLowerCase())).toBe(true)
+    expect(r.command).toBe(`cd '${api}' && claude --worktree '${r.worktree}' "$(cat '${join(dir, "orbit", "handoffs", `${r.handoffId}.md`)}')"${FAIL}`)
     expect(s.calls.map((c) => c.cmd)).toEqual(["osascript"])
 
     const rows = issueHandoffs(db, id)
@@ -284,7 +314,7 @@ describe("startFixFor", () => {
     const r = await startFixFor(id, {}, { ...linux, now })
     expect(r.target).toBe("copy")
     expect(r.worktree).toBeNull()
-    expect(r.command).toBe(`cd '${wt}' && claude "$(cat '${join(dir, "orbit", "handoffs", `${r.handoffId}.md`)}')"`)
+    expect(r.command).toBe(`cd '${wt}' && claude "$(cat '${join(dir, "orbit", "handoffs", `${r.handoffId}.md`)}')"${FAIL}`)
     expect(issueHandoffs(db, id)[0]).toMatchObject({ target: "copy", repo_path: app, worktree: null })
     expect(readFileSync(issueHandoffs(db, id)[0]!.brief_path, "utf8")).toContain("in place, in the existing checkout")
   })
@@ -351,6 +381,82 @@ describe("startFixFor", () => {
     expect(r.hint).toContain("Conduit is not running")
     expect(issueHandoffs(db, id)[0]!.target).toBe("terminal")
     expect(existsSync(issueHandoffs(db, id)[0]!.brief_path)).toBe(true)
+  })
+
+  it("a trusted folder opens the fix as before", async () => {
+    const id = agentIssue("app", "api")
+    const seen: string[] = []
+    const r = await startFixFor(id, {}, { ...linux, now, trusted: (cwd) => (seen.push(cwd), true) })
+    expect(seen).toEqual([api])
+    expect(r).toMatchObject({ outcome: "opened", target: "copy", repo: api })
+    expect(r.worktree).toMatch(/^fix-pick-a-payments-provider-/)
+    expect(issueHandoffs(db, id)).toHaveLength(1)
+  })
+
+  it("an untrusted folder gets a trust-first open, and no brief or hand-off is written", async () => {
+    const id = agentIssue("app", "api")
+    const handoffs = join(dir, "orbit", "handoffs")
+    const before = existsSync(handoffs) ? readdirSync(handoffs).length : 0
+    const untrusted = { trusted: () => false, now }
+
+    const copy = await startFixFor(id, {}, { ...linux, ...untrusted })
+    expect(copy).toEqual({ outcome: "trust-first", handoffId: null, target: "copy", command: `cd '${api}' && claude`, hint: null, worktree: null, repo: api })
+
+    const s = fakeSpawn([{ code: 0 }])
+    const term = await startFixFor(id, {}, { platform: "darwin", pathEnv: "", conduitAppInstalled: false, spawnFn: s.fn, ...untrusted })
+    expect(term).toMatchObject({ outcome: "trust-first", target: "terminal" })
+    expect(s.calls[0]!.args[1]).toBe(`tell application "Terminal" to do script "cd '${api}' && claude"`)
+
+    const shimDir = join(dir, "bin")
+    mkdirSync(shimDir, { recursive: true })
+    writeFileSync(join(shimDir, "conduit"), "#!/bin/sh\n# conduit-cli-shim-v2\n")
+    const c = fakeSpawn([{ code: 0 }])
+    const cond = await startFixFor(id, {}, { platform: "darwin", pathEnv: shimDir, conduitAppInstalled: true, spawnFn: c.fn, ...untrusted })
+    expect(cond).toMatchObject({ outcome: "trust-first", target: "conduit" })
+    expect(c.calls[0]!.args).toEqual([api, "--agent", "claude", "--name", "Trust: api"])
+
+    expect(issueHandoffs(db, id)).toEqual([])
+    expect(existsSync(handoffs) ? readdirSync(handoffs).length : 0).toBe(before)
+  })
+
+  it("an untrusted folder needs no trust-first open when no worktree is made and Conduit is not used", async () => {
+    // A facts issue opens in place: plain claude shows the trust dialog itself.
+    const [id] = recordIssues(db, {
+      ventureId: "app",
+      now,
+      source: "facts",
+      facts: [{ id: "facts:app:api:push", origin: "facts", kind: "push", title: "Push main in api", context: "2 commits.", repo: "api", sources: [] }],
+      agent: null,
+    }).facts
+    const r = await startFixFor(id!, {}, { ...linux, now, trusted: () => false })
+    expect(r.outcome).toBe("opened")
+  })
+
+  it("an unparseable ~/.claude.json counts as trusted", async () => {
+    writeFileSync(join(dir, "home", ".claude.json"), "{ not json")
+    try {
+      const r = await startFixFor(agentIssue("app", "api"), {}, { ...linux, now })
+      expect(r.outcome).toBe("opened")
+    } finally {
+      rmSync(join(dir, "home", ".claude.json"))
+    }
+  })
+
+  it("a ~/.claude.json that does not mark the folder trusted gives a trust-first open", async () => {
+    writeFileSync(join(dir, "home", ".claude.json"), JSON.stringify({ projects: { [app]: { hasTrustDialogAccepted: true } } }))
+    try {
+      expect((await startFixFor(agentIssue("app", "api"), {}, { ...linux, now })).outcome).toBe("trust-first")
+      expect((await startFixFor(agentIssue("app", "app"), {}, { ...linux, now })).outcome).toBe("opened")
+    } finally {
+      rmSync(join(dir, "home", ".claude.json"))
+    }
+  })
+
+  it("previews a trust-first open per folder", () => {
+    const id = agentIssue("app", "api")
+    const preview = previewFix(getIssue(db, id)!, loadVentures().find((v) => v.id === "app")!, { ...linux, now, trusted: (cwd) => cwd !== api })
+    expect(preview.places[api]).toEqual({ kind: "new-worktree", repo: "api", trustFirst: true })
+    expect(preview.places[app]).toEqual({ kind: "new-worktree", repo: "app" })
   })
 
   it("names the Conduit session with the title capped at 200 characters", async () => {

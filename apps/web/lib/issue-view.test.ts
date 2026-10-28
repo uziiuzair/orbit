@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { ValidDig } from "@orbit/agent"
 import type { HandoffRow, IssueRow, SightingRow } from "@orbit/db"
-import { digFailureLine, digIntro, fixOutcome, fixPreviewSentence, fixSentence, historyLines, median } from "./issue-view.ts"
+import { digFailureLine, digIntro, fixOutcome, fixPreviewSentence, fixSentence, historyLines, median, trustFirstSentence } from "./issue-view.ts"
 
 const issue = (over: Partial<IssueRow> = {}): IssueRow => ({
   id: "01ISSUE",
@@ -134,6 +134,14 @@ describe("fix copy", () => {
     expect(fixPreviewSentence("terminal", { kind: "folder", repo: "notes" })).toBe(
       "Opens Claude Code in Terminal, in notes. It is not a git repository, so there is no worktree.",
     )
+  })
+
+  it("says Claude Code must be trusted first when Fix would open it there once", () => {
+    const line = "Claude Code has not been trusted in api yet. This opens Claude Code there once so you can accept the trust dialog; then click Fix again."
+    expect(trustFirstSentence("api")).toBe(line)
+    for (const target of ["conduit", "terminal", "copy"] as const) {
+      expect(fixPreviewSentence(target, { kind: "new-worktree", repo: "api", trustFirst: true })).toBe(line)
+    }
   })
 
   it("says what happened after a click", () => {

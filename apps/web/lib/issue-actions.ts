@@ -1,5 +1,5 @@
 import { loadVentures, type VentureConfig } from "@orbit/attribute"
-import { IssueRefusal, startFixFor, UNKNOWN_ISSUE, type FixDeps, type OpenTarget } from "@orbit/agent/fix"
+import { IssueRefusal, startFixFor, UNKNOWN_ISSUE, type FixDeps, type FixResult } from "@orbit/agent/fix"
 import { getIssue, open } from "@orbit/db"
 import { venturesError } from "./roster.ts"
 
@@ -13,13 +13,8 @@ import { venturesError } from "./roster.ts"
 export type ActionCode = "pick-folder" | "unknown-issue" | "error"
 export type ActionFailure = { ok: false; code: ActionCode; error: string }
 
-export interface FixStarted {
-  handoffId: string
-  target: OpenTarget
-  command: string
-  hint: string | null
-  worktree: string | null
-}
+/** What a Fix click did; outcome "trust-first" opened plain claude so trust can be accepted first. */
+export type FixStarted = FixResult
 
 export function actionFailure(e: unknown): ActionFailure {
   if (e instanceof IssueRefusal) return { ok: false, code: e.code, error: e.message }

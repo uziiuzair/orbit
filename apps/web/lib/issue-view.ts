@@ -46,6 +46,11 @@ function whereText(place: FixPlace): string {
 
 export const COPY_LINE = "Copy this command and run it in a terminal:"
 
+/** Fix in a folder Claude Code has not been trusted in: open it there once first. */
+export function trustFirstSentence(repo: string): string {
+  return `Claude Code has not been trusted in ${repo} yet. This opens Claude Code there once so you can accept the trust dialog; then click Fix again.`
+}
+
 /** One sentence saying exactly where Fix opens Claude Code; for copy, the line above the command. */
 export function fixSentence(target: FixTarget, place: FixPlace): string {
   if (target === "copy") return COPY_LINE
@@ -57,6 +62,7 @@ export function fixSentence(target: FixTarget, place: FixPlace): string {
  * names the brief, which Fix writes), so it says what the command will open instead.
  */
 export function fixPreviewSentence(target: FixTarget, place: FixPlace): string {
+  if (place.trustFirst) return trustFirstSentence(place.repo)
   return target === "copy" ? `Shows a command that opens Claude Code ${whereText(place)}` : fixSentence(target, place)
 }
 

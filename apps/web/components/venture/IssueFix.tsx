@@ -5,7 +5,7 @@ import { useState, useTransition } from "react"
 import { startFix } from "../../app/v/[id]/actions"
 import type { IssueView } from "../../lib/data"
 import type { ActionCode, FixStarted } from "../../lib/issue-actions"
-import { COPY_LINE, fixOutcome } from "../../lib/issue-view"
+import { COPY_LINE, fixOutcome, trustFirstSentence } from "../../lib/issue-view"
 
 type Outcome = { result: FixStarted; folder: string | null } | { error: string; code: ActionCode }
 
@@ -131,6 +131,7 @@ export default function IssueFix({
       )}
       {outcome && "result" in outcome && (
         <div className="ip-outcome" role="status">
+          {outcome.result.outcome === "trust-first" && <p className="ip-prose">{trustFirstSentence(name(outcome.result.repo))}</p>}
           {outcome.result.target === "copy" ? (
             <>
               <p className="ip-prose">{COPY_LINE}</p>
@@ -141,7 +142,7 @@ export default function IssueFix({
                 </button>
               </p>
             </>
-          ) : (
+          ) : outcome.result.outcome === "trust-first" ? null : (
             <p className="ip-prose">
               {fixOutcome(outcome.result.target, outcome.result.worktree, outcome.folder ?? shown ?? plan.repo ?? "")}
             </p>
