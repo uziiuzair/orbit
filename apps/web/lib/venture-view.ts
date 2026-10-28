@@ -1,5 +1,5 @@
 import type { ValidBriefing, ValidSource } from "@orbit/agent"
-import { agentItemShown, factsIssueId, type Lane, type LaneGraph, type LaneState, type RepoFacts, type SourceRef, type WaitingItem } from "@orbit/collectors"
+import { agentItemShown, type Lane, type LaneGraph, type LaneState, type RepoFacts, type SourceRef, type WaitingItem } from "@orbit/collectors"
 import type { ObservationRow } from "@orbit/db"
 import { threadSummaries, type GmailThread } from "@orbit/llm/gmail"
 import { noDash } from "./no-dash.ts"
@@ -268,15 +268,17 @@ export function sourceRefs(sources: ValidSource[], obs: Map<string, ObservationR
  * naming the same branch or worktree) is dropped rather than shown twice. A
  * "push" item from the agent is dropped when git shows nothing unpushed: the
  * facts were read this page load, the brief may be hours old. Each item
- * carries the issue it is tracked as: a facts item by its venture and key, an
- * agent item by the id its briefing recorded (none for a brief older than
- * issue tracking).
+ * carries the issue it is tracked as: a facts item by the id this page load's
+ * recording returned for it (`factIssueIds`, in facts order; none when the
+ * write failed or skipped it), an agent item by the id its briefing recorded
+ * (none for a brief older than issue tracking). An item without an id gets
+ * no Dig or Fix.
  */
 export function mergeWaiting(
-  ventureId: string,
   facts: WaitingItem[],
   agent: ValidBriefing["waiting_on_you"],
   obs: Map<string, ObservationRow>,
+  factIssueIds: readonly string[] = [],
 ): WaitingItem[] {
   const fromAgent = agent
     .filter((a) => agentItemShown(facts, a))
@@ -291,7 +293,11 @@ export function mergeWaiting(
         ...(a.issue_id ? { issueId: a.issue_id } : {}),
       }),
     )
-  return [...facts.map((f) => ({ ...f, issueId: factsIssueId(ventureId, f.key) })), ...fromAgent]
+  const fromFacts = facts.map((f, i): WaitingItem => {
+    const id = factIssueIds[i]
+    return id ? { ...f, issueId: id } : f
+  })
+  return [...fromFacts, ...fromAgent]
 }
 
 /** A lane in the agent's words, keeping git's note when the agent has no waiting line. */

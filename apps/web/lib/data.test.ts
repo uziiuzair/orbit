@@ -162,7 +162,9 @@ describe("waiting items as issues", () => {
     try {
       const page = readVenturePage("app")
       if (!page || "error" in page) throw new Error("no page")
-      expect(page.waiting).toEqual([expect.objectContaining({ kind: "push", issueId: "facts:app:app:no-remote" })])
+      // No issue was recorded, so the row carries no id and gets no Dig or Fix.
+      expect(page.waiting).toEqual([expect.objectContaining({ kind: "push", origin: "facts" })])
+      expect(page.waiting[0]!.issueId).toBeUndefined()
       expect(error).toHaveBeenCalledTimes(1)
       expect(String(error.mock.calls[0]![0])).toMatch(/^orbit: could not record waiting items for app: /)
     } finally {

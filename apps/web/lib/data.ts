@@ -291,26 +291,28 @@ export function readVenturePage(id: string): VenturePage | VenturesError | null 
   const now = new Date()
   const graph = computeLanes(config ? repoFolders(config.folders) : [], now)
   const facts = factsToWaiting(graph.facts)
-  recordFactsIssues(id, facts, now)
-  const waiting = mergeWaiting(id, facts, found.brief?.valid.waiting_on_you ?? [], found.brief?.observations ?? new Map())
+  const factIds = recordFactsIssues(id, facts, now)
+  const waiting = mergeWaiting(facts, found.brief?.valid.waiting_on_you ?? [], found.brief?.observations ?? new Map(), factIds)
   return { ...found, config, graph, waiting }
 }
 
 /**
  * The page's one write: what git's facts showed, through a connection opened
- * and closed for it. Tracking is a side record; a failure here is logged and
- * never costs the page.
+ * and closed for it. Returns the issue id recorded for each item, in order, or
+ * none when the write failed. Tracking is a side record; a failure here is
+ * logged and never costs the page.
  */
-function recordFactsIssues(ventureId: string, facts: WaitingItem[], now: Date): void {
+function recordFactsIssues(ventureId: string, facts: WaitingItem[], now: Date): string[] {
   try {
     const db = open()
     try {
-      recordIssues(db, { ventureId, now, source: "facts", facts: factsIssueInputs(ventureId, facts), agent: null })
+      return recordIssues(db, { ventureId, now, source: "facts", facts: factsIssueInputs(ventureId, facts), agent: null }).facts
     } finally {
       db.close()
     }
   } catch (e) {
     console.error(`orbit: could not record waiting items for ${ventureId}: ${e instanceof Error ? e.message : String(e)}`)
+    return []
   }
 }
 
@@ -730,7 +732,7 @@ export function readRoster(): RosterView | VenturesError | null {
     // Only tracked rows say anything but "not tracked", so only they pay for git.
     // The count is the venture page's own: git's facts plus the brief's items.
     const graph = v.track ? computeLanes(repoFolders(v.folders), now) : null
-    const waiting = graph ? mergeWaiting(v.id, factsToWaiting(graph.facts), ledger?.waiting.get(v.id) ?? [], new Map()).length : 0
+    const waiting = graph ? mergeWaiting(factsToWaiting(graph.facts), ledger?.waiting.get(v.id) ?? [], new Map()).length : 0
     return {
       id: v.id,
       name: v.name,
