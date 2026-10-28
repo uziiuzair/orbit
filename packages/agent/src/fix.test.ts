@@ -5,8 +5,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { computeLanes, factsToWaiting, repoFolders } from "@orbit/collectors"
-import { issueHandoffs, open, recordIssues, type DB } from "@orbit/db"
-import { executeOpen, findConduitShim, planOpen, startFixFor, type OpenPlan } from "./fix.ts"
+import { loadVentures } from "@orbit/attribute"
+import { getIssue, issueHandoffs, open, recordIssues, type DB } from "@orbit/db"
+import { executeOpen, findConduitShim, planOpen, previewFix, startFixFor, type OpenPlan } from "./fix.ts"
 import { factsIssueInputs } from "./issues.ts"
 
 const HINT = "Install or update Conduit's command line tool in Conduit Settings to open fixes there."
@@ -314,6 +315,27 @@ describe("startFixFor", () => {
     expect(r.worktree).toBeNull()
     expect(r.command.startsWith(`cd '${notes}' && claude "$(cat `)).toBe(true)
     expect(issueHandoffs(db, solo)[0]).toMatchObject({ repo_path: notes, worktree: null })
+  })
+
+  it("previews where a fix would open without writing a brief or a hand-off", () => {
+    const venture = loadVentures().find((v) => v.id === "app")!
+    const id = agentIssue("app", null)
+    const agent = previewFix(getIssue(db, id)!, venture, { ...linux, now })
+    expect(agent).toMatchObject({ target: "copy", hint: null, repo: null, folders: [api, app] })
+    expect(agent.places).toEqual({ [api]: { kind: "new-worktree", repo: "api" }, [app]: { kind: "new-worktree", repo: "app" } })
+
+    const facts = factsToWaiting(computeLanes(repoFolders([app, api]), now).facts)
+    const ids = recordIssues(db, { ventureId: "app", now, source: "facts", facts: factsIssueInputs("app", facts), agent: null }).facts
+    const dirty = ids[facts.findIndex((f) => f.key.includes(":dirty:"))]!
+    const inPlace = previewFix(getIssue(db, dirty)!, venture, { platform: "darwin", pathEnv: "", conduitAppInstalled: true, now })
+    expect(inPlace).toMatchObject({ target: "terminal", repo: app, hint: expect.stringContaining("Conduit Settings") })
+    expect(inPlace.places[app]).toEqual({ kind: "worktree", repo: "app", worktree: "wt" })
+
+    const solo = agentIssue("solo", null, "Write the launch post")
+    const notesOnly = previewFix(getIssue(db, solo)!, loadVentures().find((v) => v.id === "solo")!, { ...linux, now })
+    expect(notesOnly).toMatchObject({ repo: notes, places: { [notes]: { kind: "folder", repo: "notes" } } })
+
+    expect(db.prepare("SELECT COUNT(*) FROM handoff").pluck().get()).toBe(0)
   })
 
   it("retries a failed Conduit open in Terminal on darwin", async () => {

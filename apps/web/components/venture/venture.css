@@ -317,6 +317,326 @@
   transform: translateY(-1px);
 }
 
+/* A tracked row opens its panel: the whole row is the target, and two quiet
+   text buttons sit on the right, shown on hover or focus, always on touch. */
+.v-wait li.v-wait-row {
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  cursor: pointer;
+}
+
+.v-wait-open {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.v-wait-open:focus-visible { outline: 2px solid var(--a); outline-offset: 4px; border-radius: 2px; }
+
+.v-wait-row:hover strong { text-decoration: underline; text-decoration-color: var(--ln-2); text-underline-offset: 3px; }
+
+.v-wait-acts {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  padding-top: 1px;
+  opacity: 0;
+  transition: opacity 0.16s;
+}
+
+.v-wait-row:hover .v-wait-acts,
+.v-wait-row:focus-within .v-wait-acts { opacity: 1; }
+
+@media (hover: none) {
+  .v-wait-acts { opacity: 1; }
+}
+
+.v-act {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--ln-2);
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--tx-2);
+  cursor: pointer;
+  transition: color 0.16s, border-color 0.16s;
+}
+
+.v-act:hover:not(:disabled) { color: var(--tx); border-color: var(--a); }
+.v-act:disabled { opacity: 0.4; cursor: default; }
+
+.v-wait-error { margin: 6px 0 0; font-size: 13px; color: var(--a-time); }
+
+.v-wait .v-src-list { margin-top: 6px; }
+
+/* --- issue panel ----------------------------------------------------------- */
+
+/* The page dims a little behind the panel; it is still the page. */
+.ip-dim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: hsl(var(--shade) / calc(0.9 * var(--shade-a)));
+  animation: v-fade 0.2s ease both;
+}
+
+/* A sheet of the ground itself, edged by a hairline: prose inside, never boxes. */
+.ip {
+  position: fixed;
+  z-index: 41;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(560px, 100vw);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 30px 40px 48px;
+  background: var(--bg);
+  border-left: 1px solid var(--ln-2);
+  box-shadow: -24px 0 48px -28px hsl(var(--shade) / calc(0.6 * var(--shade-a)));
+  animation: ip-in 0.26s cubic-bezier(.2, .7, .2, 1) both;
+}
+
+@keyframes ip-in {
+  from { transform: translateX(28px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+.ip-close {
+  float: right;
+  margin: -2px 0 0 16px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+.ip-kind { gap: 12px; }
+
+.ip-resolved { color: var(--a-settled); }
+
+.ip-title {
+  margin: 10px 0 10px;
+  font-family: var(--font-display);
+  font-variation-settings: "opsz" 72, "SOFT" 44, "WONK" 1;
+  font-size: 28px;
+  line-height: 1.18;
+  font-weight: 560;
+  letter-spacing: -0.016em;
+  color: var(--tx);
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+.ip-context {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--tx-2);
+}
+
+/* Each section under a hairline, its head a run of small caps. */
+.ip-section {
+  margin-top: 30px;
+  padding-top: 20px;
+  border-top: 1px solid var(--ln);
+}
+
+.ip-head { margin-bottom: 10px; }
+
+.ip-head-note {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  color: var(--tx-3);
+}
+
+.ip-prose {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--tx);
+}
+
+.ip-standing {
+  margin: 0;
+  font-family: var(--font-display);
+  font-variation-settings: "opsz" 36, "SOFT" 44;
+  font-size: 18px;
+  line-height: 1.4;
+  font-weight: 500;
+  color: var(--tx);
+}
+
+.ip-para { margin-top: 14px; }
+
+.ip-dig .v-src-list,
+.ip-para .v-src-list { margin-top: 6px; }
+
+/* A run-in head, the way the left-off column sets "Next". */
+.ip-runin {
+  margin-right: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--a-time);
+}
+
+.ip-quiet {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--tx-3);
+}
+
+.ip-alert { margin: 10px 0 0; font-size: 13.5px; color: var(--a-time); }
+
+.ip-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+  font-size: 14px;
+  color: var(--a-time);
+}
+
+.ip-actions { margin: 14px 0 0; }
+
+.ip-pick {
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
+
+.ip-pick legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 14px;
+  color: var(--a-time);
+}
+
+.ip-pick label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 5px 0;
+  font-size: 14px;
+  color: var(--tx);
+  cursor: pointer;
+}
+
+.ip-pick input { accent-color: var(--a); transform: translateY(1px); }
+.ip-pick-name { font-weight: 600; }
+
+.ip-pick code,
+.ip-brief summary,
+.ip-command {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--tx-3);
+}
+
+.ip-brief { margin-top: 12px; }
+
+.ip-brief summary {
+  cursor: pointer;
+  width: fit-content;
+  border-bottom: 1px dotted var(--ln-2);
+}
+
+.ip-brief summary:hover { color: var(--tx); }
+
+/* The brief and the command are text to read, set in mono under a rule, not in a box. */
+.ip-brief pre,
+.ip-command {
+  margin: 10px 0 0;
+  padding: 10px 0 0 14px;
+  border-left: 2px solid var(--ln-2);
+  max-height: 340px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--tx-2);
+}
+
+.ip-command { padding-top: 0; color: var(--tx); }
+
+.ip-outcome { margin-top: 16px; }
+
+.ip-earlier { margin-top: 22px; }
+
+.ip-subhead {
+  margin: 0 0 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--tx-3);
+}
+
+/* The timeline: the date in the time accent, one line beside it, hairlines between. */
+.ip-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ip-lines li {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 14px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--ln);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--tx);
+}
+
+.ip-lines li:last-child { border-bottom: 0; }
+
+.ip-when {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.9;
+  letter-spacing: 0.02em;
+  color: var(--a-time);
+  white-space: nowrap;
+}
+
+.ip-history li[data-kind="resolved"] .ip-line { color: var(--a-settled); }
+
+.ip-line .v-src-list { margin-top: 4px; }
+
+.ip-detail {
+  margin: 3px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--tx-2);
+}
+
+.ip-more summary { cursor: pointer; }
+.ip-more summary:hover { color: var(--tx); text-decoration: underline; text-decoration-color: var(--ln-2); }
+.ip-more[open] summary { margin-bottom: 4px; }
+
+@media (max-width: 640px) {
+  .ip { width: 100vw; padding: 22px 20px 40px; border-left: 0; }
+  .ip-lines li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+
 /* --- source marker --------------------------------------------------------- */
 
 .v-src {
@@ -615,7 +935,9 @@
   .v-status-dot,
   .v-brief,
   .v-wait li,
-  .v-threads li { animation: none; }
+  .v-threads li,
+  .ip,
+  .ip-dim { animation: none; }
 }
 
 @media (max-width: 760px) {

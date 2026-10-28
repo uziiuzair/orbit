@@ -1,10 +1,16 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
-import type { ValidBriefing, ValidSource, ValidationReport } from "@orbit/agent"
+import type { ValidBriefing, ValidDig, ValidSource, ValidationReport } from "@orbit/agent"
+import { previewFix, type OpenTarget } from "@orbit/agent/fix"
+import { renderHandoff } from "@orbit/agent/handoff"
 import { factsIssueInputs } from "@orbit/agent/issues"
 import {
   activityRibbons,
   dbPath,
+  getIssue,
+  issueDigs,
+  issueHandoffs,
+  issueSightings,
   expandHome,
   lastWorkingDay,
   latestBrief,
@@ -13,6 +19,8 @@ import {
   orbitHome,
   orbitData,
   recordIssues,
+  type HandoffRow,
+  type IssueRow,
   type ObservationRow,
   type OrbitData,
   type OrbitVenture,
@@ -22,6 +30,7 @@ import {
   computeLanes,
   propertyName,
   repoFolders,
+  secretValues,
   type GaProperty,
   type LaneGraph,
   type TrafficComparison,
@@ -29,6 +38,7 @@ import {
 import { globMatcher, loadVentures, unclaimedRepos, venturesPath, type VentureConfig } from "@orbit/attribute"
 import { loadConfig } from "@orbit/daemon/config"
 import { suggestGaMapping } from "./ga-match.ts"
+import { fixPreviewSentence, historyLines, median, type HistoryLine } from "./issue-view.ts"
 import { factsToWaiting, mergeWaiting, sourceRefs, type SourceRef, type WaitingItem } from "./venture-view.ts"
 import { place, type Ring } from "./orbit-layout.ts"
 import { dayLabel, leftOffEntry, type LeftOff } from "./left-off.ts"
@@ -301,6 +311,186 @@ function recordFactsIssues(ventureId: string, facts: WaitingItem[], now: Date): 
     }
   } catch (e) {
     console.error(`orbit: could not record waiting items for ${ventureId}: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+/** One Dig as the panel shows it: the validated result, its sources resolved. */
+export interface DigView {
+  at: string
+  valid: ValidDig
+  refs: { status_line: SourceRef[]; latest: SourceRef[][]; next_step: SourceRef[] }
+}
+
+/** Everything an issue's panel shows. */
+export interface IssueView {
+  issue: IssueRow
+  /** The latest sighting's context and what it cited. */
+  context: string
+  sources: SourceRef[]
+  history: HistoryLine[]
+  /** Newest first. */
+  digs: DigView[]
+  /** Newest first. */
+  handoffs: HandoffRow[]
+  /** The venture's folders a Fix can open in. */
+  folders: string[]
+  fixPlan: {
+    target: OpenTarget
+    sentence: string
+    hint: string | null
+    /** The folder Fix opens in; null when the founder has to pick one of `folders`. */
+    repo: string | null
+    /** The sentence for each folder, for the picker. */
+    sentences: Record<string, string>
+    /** The hand-off brief Fix would write now, for reading first; never written here. */
+    brief: string | null
+  }
+  /** Median cost of recent Dig runs, null until there are three. */
+  digCost: number | null
+}
+
+const DIG_COST_SAMPLE = 20
+
+/** A sighting's stored sources: facts store code-built refs, briefings store cited observations. */
+function storedRefs(raw: string, obs: Map<string, ObservationRow>): SourceRef[] {
+  let list: unknown[]
+  try {
+    const v: unknown = JSON.parse(raw)
+    list = Array.isArray(v) ? v : []
+  } catch {
+    return []
+  }
+  const cited: ValidSource[] = []
+  const refs: SourceRef[] = []
+  for (const s of list) {
+    if (!s || typeof s !== "object") continue
+    const o = s as Record<string, unknown>
+    if (typeof o.observation_id === "string") {
+      cited.push({ observation_id: o.observation_id, quote: typeof o.quote === "string" ? o.quote : "", verified: o.verified === true })
+    } else if (typeof o.label === "string") {
+      // Facts refs are built by code from git; only a code-built link is kept, and facts carry none.
+      refs.push({ label: o.label, href: null, quote: typeof o.quote === "string" ? o.quote : null })
+    }
+  }
+  return [...refs, ...sourceRefs(cited, obs)]
+}
+
+function parseDig(raw: string): ValidDig | null {
+  try {
+    const v = JSON.parse(raw) as Partial<ValidDig>
+    if (!v || typeof v !== "object" || typeof v.status_line?.text !== "string") return null
+    return {
+      status: v.status === "open" || v.status === "looks_done" ? v.status : "unclear",
+      status_line: { text: v.status_line.text, sources: list(v.status_line.sources) },
+      latest: list<ValidDig["latest"][number]>(v.latest).filter((p) => typeof p?.text === "string"),
+      next_step: v.next_step && typeof v.next_step.text === "string" ? { text: v.next_step.text, sources: list(v.next_step.sources) } : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+/** Every observation id a stored source list cites. */
+function observationIds(sources: unknown[]): string[] {
+  return sources.flatMap((s) => {
+    const id = (s as { observation_id?: unknown } | null)?.observation_id
+    return typeof id === "string" ? [id] : []
+  })
+}
+
+/**
+ * One issue's panel: its history, Digs and hand-offs, and where a Fix would open now.
+ * Null for an issue Orbit does not know or that belongs to another venture. Reads only:
+ * the Fix plan is a preview (no brief file, no hand-off row), and the brief shown under
+ * it is rendered in memory with secrets redacted, as Fix itself would.
+ */
+export function readIssue(ventureId: string, issueId: string): IssueView | null {
+  const all = ventures()
+  if (!all || isError(all)) return null
+  const venture = all.find((v) => v.id === ventureId)
+  if (!venture) return null
+  const read = withDb((db) => {
+    const issue = getIssue(db, issueId)
+    if (!issue || issue.venture_id !== ventureId) return null
+    const sightings = issueSightings(db, issueId)
+    const rawDigs = issueDigs(db, issueId).flatMap((d) => {
+      const valid = parseDig(d.valid_json)
+      return valid ? [{ at: d.created_at, valid }] : []
+    })
+    const ids = [
+      ...sightings.flatMap((s) => {
+        try {
+          return observationIds(list(JSON.parse(s.sources)))
+        } catch {
+          return []
+        }
+      }),
+      ...rawDigs.flatMap(({ valid }) =>
+        observationIds([...valid.status_line.sources, ...valid.latest.flatMap((p) => p.sources), ...(valid.next_step?.sources ?? [])]),
+      ),
+    ]
+    const costs = db
+      .prepare("SELECT cost_usd FROM agent_run WHERE trigger = 'dig' AND cost_usd IS NOT NULL ORDER BY started_at DESC LIMIT ?")
+      .pluck()
+      .all(DIG_COST_SAMPLE) as number[]
+    return { issue, sightings, rawDigs, handoffs: issueHandoffs(db, issueId), obs: citedObservations(db, ids), costs }
+  })
+  if (!read) return null
+  const { issue, sightings, rawDigs, handoffs, obs, costs } = read
+  const refs = (raw: string) => storedRefs(raw, obs)
+  const digs: DigView[] = rawDigs.map(({ at, valid }) => ({
+    at,
+    valid,
+    refs: {
+      status_line: sourceRefs(valid.status_line.sources, obs),
+      latest: valid.latest.map((p) => sourceRefs(p.sources, obs)),
+      next_step: valid.next_step ? sourceRefs(valid.next_step.sources, obs) : [],
+    },
+  }))
+
+  const preview = previewFix(issue, venture)
+  const sentences = Object.fromEntries(
+    Object.entries(preview.places).map(([folder, place]) => [folder, fixPreviewSentence(preview.target, place)]),
+  )
+  const shown = preview.repo ?? preview.folders[0] ?? null
+  const latest = sightings[0]
+  let brief: string | null = null
+  if (shown) {
+    try {
+      brief = renderHandoff(
+        {
+          venture: { id: venture.id, name: venture.name },
+          issue,
+          context: latest?.context ?? "",
+          sightings,
+          dig: rawDigs[0]?.valid ?? null,
+          digAt: rawDigs[0]?.at ?? null,
+          repoPath: shown,
+          inPlace: issue.origin === "facts",
+        },
+        secretValues(),
+      )
+    } catch {
+      // A brief that will not render costs the preview, not the panel.
+    }
+  }
+  return {
+    issue,
+    context: latest?.context ?? "",
+    sources: latest ? refs(latest.sources) : [],
+    history: historyLines(issue, sightings, rawDigs, handoffs, refs),
+    digs,
+    handoffs,
+    folders: preview.folders,
+    fixPlan: {
+      target: preview.target,
+      sentence: shown ? (sentences[shown] ?? "") : "",
+      hint: preview.hint,
+      repo: preview.repo,
+      sentences,
+      brief,
+    },
+    digCost: median(costs),
   }
 }
 

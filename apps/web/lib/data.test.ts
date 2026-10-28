@@ -3,8 +3,8 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { getIssue, issueSightings, open, upsertSnapshots, type SnapshotInput } from "@orbit/db"
-import { readGaProperties, readOrbit, readVenturePage } from "./data.ts"
+import { getIssue, issueSightings, open, recordIssues, upsertSnapshots, type SnapshotInput } from "@orbit/db"
+import { readGaProperties, readIssue, readOrbit, readVenturePage } from "./data.ts"
 
 describe("a ventures.yml that does not parse", () => {
   let home: string
@@ -169,5 +169,40 @@ describe("waiting items as issues", () => {
       error.mockRestore()
       chmodSync(file, 0o644)
     }
+  })
+
+  it("readIssue gives the issue with its history, and null for an unknown or another venture's issue", () => {
+    readVenturePage("app")
+    const db = open()
+    try {
+      db.prepare("INSERT INTO venture (id, name, status) VALUES (?, ?, 'active')").run("other", "Other")
+      recordIssues(db, {
+        ventureId: "other",
+        now: new Date(),
+        source: "brief:01RUN",
+        facts: null,
+        agent: [{ id: null, origin: "agent", kind: "reply", title: "Reply to Sara", context: "She asked.", repo: null, sources: [] }],
+      })
+    } finally {
+      db.close()
+    }
+    const view = readIssue("app", "facts:app:app:no-remote")
+    expect(view).toMatchObject({
+      issue: { id: "facts:app:app:no-remote", origin: "facts" },
+      context: "Nothing on it has left this Mac. A lost or wiped disk takes all of it.",
+      history: [expect.objectContaining({ kind: "seen", text: "Noticed: main has no remote" })],
+      digs: [],
+      handoffs: [],
+      fixPlan: { sentence: expect.stringMatching(/in app's main checkout\.$|^Copy this command/) },
+    })
+    expect(view!.sources).toEqual([expect.objectContaining({ label: "git · app" })])
+
+    expect(readIssue("app", "facts:app:nope")).toBeNull()
+    const theirs = open()
+    const otherId = theirs.prepare("SELECT id FROM issue WHERE venture_id = 'other'").pluck().get() as string
+    theirs.close()
+    expect(readIssue("app", otherId)).toBeNull()
+    writeFileSync(join(home, "orbit", "ventures.yml"), `ventures:\n  app:\n    folders: [${join(home, "app")}]\n  other:\n    folders: []\n`)
+    expect(readIssue("other", otherId)).toMatchObject({ issue: { id: otherId }, history: [expect.objectContaining({ text: "First seen: Reply to Sara" })] })
   })
 })

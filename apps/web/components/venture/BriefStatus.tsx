@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState, useTransition } from "react"
 import { queueStatus, refreshBriefing } from "../../app/v/[id]/actions"
-import { noDash } from "../../lib/venture-view"
+import { noDash } from "../../lib/no-dash"
 
 type Status = "idle" | "queued" | "running"
 

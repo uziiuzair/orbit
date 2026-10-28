@@ -1,0 +1,167 @@
+"use client"
+
+import { useRouter } from "next/navigation"
+import { useState, useTransition } from "react"
+import { startFix } from "../../app/v/[id]/actions"
+import type { IssueView } from "../../lib/data"
+import { COPY_LINE, fixOutcome } from "../../lib/issue-view"
+
+type Result = Awaited<ReturnType<typeof startFix>>
+type Outcome = { result: Result; folder: string | null } | { error: string }
+
+const PICK = "Pick a folder for this fix."
+
+/**
+ * A Fix started from a row lands here: the row calls runFix, then opens the panel,
+ * which shows what happened. Kept in the tab, read once.
+ */
+const outcomes = new Map<string, Outcome>()
+
+/** Start a Fix and remember how it went, for the panel to show. */
+export async function runFix(ventureId: string, issueId: string, folder?: string): Promise<Outcome> {
+  let outcome: Outcome
+  try {
+    outcome = { result: await startFix(ventureId, issueId, folder), folder: folder ?? null }
+  } catch (e) {
+    outcome = { error: (e as Error).message }
+  }
+  outcomes.set(issueId, outcome)
+  return outcome
+}
+
+const name = (path: string) => path.replace(/\/+$/, "").split("/").at(-1) || path
+
+/** An earlier hand-off, its time formatted on the server so the client renders the same text. */
+export interface EarlierFix {
+  id: string
+  at: string
+  when: string
+  text: string
+}
+
+/**
+ * The Fix section: one sentence saying exactly where Claude Code will open, the brief
+ * it will start from (to read first), the button, what the last click did, and the
+ * earlier hand-offs so a session already started is found rather than opened twice.
+ */
+export default function IssueFix({
+  ventureId,
+  issueId,
+  plan,
+  folders,
+  handoffs,
+}: {
+  ventureId: string
+  issueId: string
+  plan: IssueView["fixPlan"]
+  folders: string[]
+  handoffs: EarlierFix[]
+}) {
+  const router = useRouter()
+  const [outcome, setOutcome] = useState<Outcome | null>(() => {
+    const o = outcomes.get(issueId) ?? null
+    outcomes.delete(issueId)
+    return o
+  })
+  const [folder, setFolder] = useState<string | null>(plan.repo)
+  const [copied, setCopied] = useState(false)
+  const [pending, startTransition] = useTransition()
+
+  const asked = outcome !== null && "error" in outcome && outcome.error === PICK
+  const picking = (plan.repo === null || asked) && folders.length > 1
+  const shown = folder ?? (picking ? null : (folders[0] ?? null))
+  const sentence = shown ? (plan.sentences[shown] ?? plan.sentence) : null
+
+  const fix = () => {
+    setCopied(false)
+    startTransition(async () => {
+      setOutcome(await runFix(ventureId, issueId, folder ?? undefined))
+      outcomes.delete(issueId)
+      router.refresh()
+    })
+  }
+
+  const copy = async (command: string) => {
+    try {
+      await navigator.clipboard.writeText(command)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+
+  return (
+    <section className="ip-section" aria-labelledby="issue-fix">
+      <h3 className="v-label ip-head" id="issue-fix">
+        Fix
+      </h3>
+      {picking && (
+        <fieldset className="ip-pick">
+          <legend>{PICK}</legend>
+          {folders.map((f) => (
+            <label key={f}>
+              <input type="radio" name={`fix-folder-${issueId}`} value={f} checked={folder === f} onChange={() => setFolder(f)} />
+              <span className="ip-pick-name">{name(f)}</span>
+              <code>{f}</code>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {sentence && <p className="ip-prose">{sentence}</p>}
+      {plan.hint && <p className="ip-quiet">{plan.hint}</p>}
+      {plan.brief && (
+        <details className="ip-brief">
+          <summary>Read the hand-off brief first</summary>
+          <pre>{plan.brief}</pre>
+        </details>
+      )}
+      <p className="ip-actions">
+        <button type="button" className="ghost" onClick={fix} disabled={pending || (picking && folder === null)}>
+          {pending ? "Opening" : "Fix"}
+        </button>
+      </p>
+
+      {outcome && "error" in outcome && !asked && (
+        <p className="ip-alert" role="alert">
+          {outcome.error}
+        </p>
+      )}
+      {outcome && "result" in outcome && (
+        <div className="ip-outcome" role="status">
+          {outcome.result.target === "copy" ? (
+            <>
+              <p className="ip-prose">{COPY_LINE}</p>
+              <pre className="ip-command">{outcome.result.command}</pre>
+              <p className="ip-actions">
+                <button type="button" className="ghost" onClick={() => copy(outcome.result.command)}>
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              </p>
+            </>
+          ) : (
+            <p className="ip-prose">
+              {fixOutcome(outcome.result.target, outcome.result.worktree, outcome.folder ?? shown ?? plan.repo ?? "")}
+            </p>
+          )}
+          {outcome.result.hint && <p className="ip-quiet">{outcome.result.hint}</p>}
+        </div>
+      )}
+
+      {handoffs.length > 0 && (
+        <div className="ip-earlier">
+          <h4 className="ip-subhead">Earlier hand-offs</h4>
+          <ul className="ip-lines">
+            {handoffs.map((h) => (
+              <li key={h.id}>
+                <time className="ip-when" dateTime={h.at}>
+                  {h.when}
+                </time>
+                <span>{h.text}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  )
+}

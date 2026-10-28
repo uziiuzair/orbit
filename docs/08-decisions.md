@@ -70,6 +70,15 @@ How the boundary is held, as built:
 - **Google Analytics is an Orbit-owned OAuth collector, not the model's.** Numbers are fetched by code in the nightly snapshot stage (`visitors_1d`); the model may only phrase the series it was given.
 - **Retention.** `pruneObservations` keeps every observation a venture's latest brief cites plus its last 3 runs.
 
+## D16 Waiting items are issues; Dig reads, Fix hands off
+Founder direction (2026-10-28, waiting history, Dig and Fix). Spec in `docs/superpowers/specs/2026-10-28-waiting-dig-fix-design.md`.
+
+- **Waiting items are issues with an identity that survives briefings.** Facts issues are keyed `facts:<venture>:<key>` off git; agent issues get a ULID that code assigns, and a briefing may only reuse an id from the open-issue list it was shown (an unknown id, another venture's id or a `facts:` id is rejected to null and the item becomes a new issue). The `issue`, `issue_sighting`, `dig` and `handoff` tables are written by code from validated output, never the ledger. Sightings are written only on change or reopen, so a page load with unchanged facts writes nothing; facts times read as "Noticed", not "happened".
+- **History is code-only.** First seen or noticed, each wording change, each Dig, each hand-off, resolution and reopen, newest first. Earlier resolutions are not stored; a reopen shows as a sighting that changed nothing.
+- **Dig reads.** A short issue-scoped run through the same `claude -p`, proxy allowlist and validator as briefings, sharing `agent.lock` and the in-process queue (a queued Dig goes before queued background briefings and never preempts a running one; a second click is absorbed). `looks_done` never resolves an issue; only the next briefing or git does.
+- **Fix hands off, and does nothing else.** It writes a redacted brief to `~/.orbit/handoffs/<id>.md` (0600, at most 48 KB, untrusted text fenced as background) and opens Claude Code from it: in Conduit when its v2 command-line shim is on PATH, else a Terminal window on macOS, else a command to copy (`fix.open` overrides). Agent issues get a fresh worktree via `claude --worktree fix-<slug>-<id6>`; facts issues run in place (main checkout, or the worktree they are about). No permission-loosening flag is ever passed.
+- **The panel.** Rows open a right-hand panel at `?issue=<id>` (Back closes it) with Dig, Fix and History under hairline rules; the Fix sentence is a preview computed at page load without writing a brief or a hand-off row.
+
 ## Open questions (verify at build time)
 - Claude Code `-p` structured output flag and envelope field names on the installed version.
 - Codex `exec --output-schema` and JSONL event names on the installed version.

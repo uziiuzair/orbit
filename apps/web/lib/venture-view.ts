@@ -2,6 +2,7 @@ import type { ValidBriefing, ValidSource } from "@orbit/agent"
 import { factsIssueId, isFactsRepeat, type Lane, type LaneGraph, type LaneState, type RepoFacts, type SourceRef, type WaitingItem } from "@orbit/collectors"
 import type { ObservationRow } from "@orbit/db"
 import { threadSummaries, type GmailThread } from "@orbit/llm/gmail"
+import { noDash } from "./no-dash.ts"
 import { age, daysSince } from "./orbit-layout.ts"
 
 export { factsToWaiting } from "@orbit/collectors"
@@ -47,7 +48,7 @@ const DAY_MS = 86_400_000
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-// Not node:path: the status line imports noDash from here into the browser.
+// A plain string split, so this file needs no node:path.
 const folderName = (path: string) => path.replace(/\/+$/, "").split("/").at(-1) || path
 
 /** Whole days the lane map covers, rounded, never zero. */
@@ -160,10 +161,7 @@ export function laneStory(lane: Lane, facts: RepoFacts[], now: Date): LaneStoryD
 
 // --- the briefing ------------------------------------------------------------
 
-/** UI copy carries no em-dashes, and quotes are shown as copy: a spaced dash reads as a comma. */
-export function noDash(text: string): string {
-  return text.replace(/ [\u2014\u2013] /g, ", ").replace(/\s*\u2014\s*/g, ": ")
-}
+export { noDash }
 
 function parseJson(text: string): unknown {
   try {

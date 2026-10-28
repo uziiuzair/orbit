@@ -152,7 +152,7 @@ export interface FixDeps {
 }
 
 /** The folders a Fix can open in: the venture's git repos plus any literal folder that exists. */
-function ventureFolders(venture: VentureConfig): string[] {
+export function ventureFolders(venture: VentureConfig): string[] {
   const out = new Set(repoFolders(venture.folders))
   for (const g of venture.folders) {
     if (g.includes("*")) continue
@@ -184,7 +184,7 @@ function chooseFolder(issue: IssueRow, venture: VentureConfig, repoPath: string 
 }
 
 /** Where a facts issue opens: the worktree it is about, or the repo's main checkout. */
-function factsCwd(issue: IssueRow, venture: VentureConfig, repo: string, now: Date): string {
+export function factsCwd(issue: IssueRow, venture: VentureConfig, repo: string, now: Date): string {
   const items = factsToWaiting(computeLanes(repoFolders(venture.folders), now).facts)
   const item = items.find((i) => factsIssueId(venture.id, i.key) === issue.id)
   return item?.worktree ?? repo
@@ -192,6 +192,62 @@ function factsCwd(issue: IssueRow, venture: VentureConfig, repo: string, now: Da
 
 const conduitApp = () =>
   existsSync("/Applications/Conduit.app") || existsSync(join(homedir(), "Applications", "Conduit.app"))
+
+/** Where a Fix would open, worked out without writing a brief or a hand-off row. */
+export interface FixPreview {
+  target: OpenTarget
+  hint: string | null
+  /** The venture's folders a Fix can open in. */
+  folders: string[]
+  /** The folder the Fix opens in; null when the founder has to pick one. */
+  repo: string | null
+  /** Per folder: where the session lands there. */
+  places: Record<string, FixPlace>
+}
+
+export type FixPlace =
+  | { kind: "new-worktree"; repo: string }
+  | { kind: "main"; repo: string }
+  | { kind: "worktree"; repo: string; worktree: string }
+  | { kind: "folder"; repo: string }
+
+/**
+ * The same decisions startFixFor makes, for the Fix panel's sentence: which folder,
+ * whether the session gets a new worktree or runs in place, and where it opens. The
+ * target is planned with stand-in paths, since only the target and hint are wanted.
+ */
+export function previewFix(issue: IssueRow, venture: VentureConfig, deps: FixDeps = {}): FixPreview {
+  const now = deps.now ?? new Date()
+  const folders = ventureFolders(venture)
+  let repo: string | null
+  try {
+    repo = chooseFolder(issue, venture, undefined)
+  } catch {
+    repo = null
+  }
+  const places: Record<string, FixPlace> = {}
+  for (const f of folders) {
+    const name = basename(f)
+    if (issue.origin === "facts") {
+      const cwd = factsCwd(issue, venture, f, now)
+      places[f] = cwd === f ? { kind: "main", repo: name } : { kind: "worktree", repo: name, worktree: basename(cwd) }
+    } else {
+      places[f] = existsSync(join(f, ".git")) ? { kind: "new-worktree", repo: name } : { kind: "folder", repo: name }
+    }
+  }
+  const plan = planOpen({
+    mode: loadConfig().fix.open,
+    platform: deps.platform ?? process.platform,
+    shim: findConduitShim(deps.pathEnv ?? process.env.PATH ?? "", deps.readFile),
+    conduitAppInstalled: deps.conduitAppInstalled ?? conduitApp(),
+    repoPath: repo ?? "",
+    cwd: repo ?? "",
+    slug: null,
+    name: "",
+    briefPath: "",
+  })
+  return { target: plan.target, hint: plan.hint, folders, repo, places }
+}
 
 export async function startFixFor(
   issueId: string,

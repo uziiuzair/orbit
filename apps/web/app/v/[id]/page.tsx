@@ -1,14 +1,20 @@
 import Link from "next/link"
 import { notFound } from "next/navigation"
+import { DIG_PREFIX } from "@orbit/agent/queue"
 import BriefStatus from "../../../components/venture/BriefStatus"
 import Inbox from "../../../components/venture/Inbox"
+import IssueDig from "../../../components/venture/IssueDig"
+import IssueFix from "../../../components/venture/IssueFix"
+import IssueHistory from "../../../components/venture/IssueHistory"
+import IssuePanel from "../../../components/venture/IssuePanel"
 import LaneMap from "../../../components/venture/LaneMap"
 import { SourceList } from "../../../components/venture/Source"
 import Traffic from "../../../components/venture/Traffic"
 import Waiting from "../../../components/venture/Waiting"
 import VenturesError from "../../../components/ventures/VenturesError"
 import { briefingQueue } from "../../../lib/briefing-queue"
-import { readVenturePage } from "../../../lib/data"
+import { readIssue, readVenturePage, type IssueView } from "../../../lib/data"
+import { agoText, digIntro, fixOutcome, shortWhen } from "../../../lib/issue-view"
 import {
   briefLaneStory,
   fallbackSentence,
@@ -40,11 +46,20 @@ function briefSentence(text: string, hot: string): Sentence | null {
  * as plain text. Until there is a briefing, every word is read off git, so the
  * page is useful the first time it opens and never says more than git knows.
  */
-export default async function VenturePage({ params }: { params: Promise<{ id: string }> }) {
+export default async function VenturePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>
+  searchParams: Promise<{ issue?: string | string[] }>
+}) {
   const { id } = await params
+  const { issue: issueParam } = await searchParams
   const page = readVenturePage(id)
   if (!page) notFound()
   if ("error" in page) return <VenturesError error={page.error} />
+  // After the page read, so a facts issue this load just recorded can open.
+  const issue = typeof issueParam === "string" && issueParam ? readIssue(id, issueParam) : null
   const { venture: v, config, graph, traffic, brief, runs, waiting } = page
   const now = new Date(graph.now)
   const obs = brief?.observations ?? new Map()
@@ -167,8 +182,58 @@ export default async function VenturePage({ params }: { params: Promise<{ id: st
       </section>
 
       <div className="v-panel">
-        <Waiting items={waiting} checked={hasRepo || brief !== null} repo={hasRepo} />
+        <Waiting ventureId={id} items={waiting} checked={hasRepo || brief !== null} repo={hasRepo} />
       </div>
+
+      {issue && <Issue ventureId={id} view={issue} now={now} />}
     </div>
+  )
+}
+
+const KIND_LABEL: Record<string, string> = { decide: "Decide", approve: "Approve", push: "Push", reply: "Reply", risk: "Risk" }
+
+/**
+ * One waiting item's panel, set like the page: kind as a small label, the title in
+ * the display face, its latest context and sources, then Dig, Fix and History under
+ * hairline rules. Dig comes first because it is the freshest word on the issue.
+ */
+function Issue({ ventureId, view, now }: { ventureId: string; view: IssueView; now: Date }) {
+  const { issue } = view
+  const labelId = "issue-title"
+  const latest = view.digs[0] ?? null
+  return (
+    <IssuePanel key={issue.id} issueId={issue.id} labelId={labelId}>
+      <p className="v-label ip-kind">
+        {KIND_LABEL[issue.kind] ?? issue.kind}
+        {issue.resolved_at && <span className="ip-resolved">Resolved</span>}
+      </p>
+      <h2 className="ip-title" id={labelId} tabIndex={-1}>
+        {issue.title}
+      </h2>
+      {view.context && <p className="ip-context">{view.context}</p>}
+      <SourceList sources={view.sources} />
+      <IssueDig
+        ventureId={ventureId}
+        issueId={issue.id}
+        initial={briefingQueue().status(`${DIG_PREFIX}${issue.id}`)}
+        latest={latest}
+        age={latest ? agoText(latest.at, now) : null}
+        intro={digIntro(view.digCost)}
+        resolved={issue.resolved_at !== null}
+      />
+      <IssueFix
+        ventureId={ventureId}
+        issueId={issue.id}
+        plan={view.fixPlan}
+        folders={view.folders}
+        handoffs={view.handoffs.map((h) => ({
+          id: h.id,
+          at: h.created_at,
+          when: shortWhen(h.created_at),
+          text: fixOutcome(h.target, h.worktree, h.repo_path),
+        }))}
+      />
+      <IssueHistory lines={view.history} digs={view.digs} />
+    </IssuePanel>
   )
 }
