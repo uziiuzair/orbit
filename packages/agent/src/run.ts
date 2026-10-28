@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join } from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { loadVentures } from "@orbit/attribute"
 import { compareTraffic, computeLanes, factsToWaiting, listWorktrees, redactSecrets, repoFolders, secretValues, type TrafficComparison } from "@orbit/collectors"
 import { loadConfig } from "@orbit/daemon/config"
@@ -13,6 +13,7 @@ import {
   openAgentIssues,
   orbitHome,
   outDir,
+  packageRoot,
   recordIssues,
   recordObservation,
   rfc3339,
@@ -112,21 +113,12 @@ const GMAIL_OBSERVATION: Record<string, string> = {
 }
 
 /**
- * This checkout's root, found by walking up to pnpm-workspace.yaml. Not a fixed number of
- * "..": inside the Next server bundle import.meta.url can point into apps/web/.next, and
- * the walk lands on the same root from there or from packages/agent/src. ORBIT_REPO wins
- * when a launcher knows better; the working directory is the last resort.
+ * Orbit's own root, installed or a checkout: see packageRoot in @orbit/db. An explicit
+ * `from` is the only place searched; unlike the old checkout-only walk, it no longer
+ * falls back to the working directory.
  */
-export function repoRoot(from: string = fileURLToPath(import.meta.url)): string {
-  const fixed = process.env.ORBIT_REPO
-  if (fixed && existsSync(join(fixed, "pnpm-workspace.yaml"))) return fixed
-  for (const start of [dirname(from), process.cwd()]) {
-    for (let d = start; ; d = dirname(d)) {
-      if (existsSync(join(d, "pnpm-workspace.yaml"))) return d
-      if (dirname(d) === d) break
-    }
-  }
-  throw new Error("cannot find the Orbit checkout (no pnpm-workspace.yaml above this file or the working directory)")
+export function repoRoot(from?: string): string {
+  return packageRoot(from).root
 }
 
 export type BriefingStatus = "ok" | "failed" | "partial"
@@ -326,13 +318,16 @@ export function readRun(
 }
 
 /**
- * The run's only MCP server: Orbit's tools, launched with this checkout's tsx. tsx is
- * passed as a resolved file URL because a bare "tsx" resolves against the working
- * directory, which is the venture's folder, not this repo. `folder` narrows the tools to
- * one of the venture's repos.
+ * The run's only MCP server: Orbit's tools. Installed, that is the bundled dist/cli.js
+ * under plain node. In a checkout it is cli.ts under this checkout's tsx, passed as a
+ * resolved file URL because a bare "tsx" resolves against the working directory, which is
+ * the venture's folder, not this repo. `folder` narrows the tools to one of the venture's
+ * repos.
  */
 export function mcpConfig(runId: string, ventureId: string, folder?: string): { mcpServers: { orbit: { command: string; args: string[] } } } {
-  const repo = repoRoot()
+  const tail = ["agent-tools", "--run", runId, "--venture", ventureId, ...(folder !== undefined ? ["--folder", folder] : [])]
+  const { root: repo, kind } = packageRoot()
+  if (kind === "installed") return { mcpServers: { orbit: { command: process.execPath, args: [join(repo, "dist", "cli.js"), ...tail] } } }
   // Resolved from the repo, not from this file: a bundled import.meta.url resolves nothing.
   // createRequire comes from getBuiltinModule so the Next bundler does not recognise the
   // call: it would otherwise try to bundle tsx's loader into the server, or warn.
@@ -343,7 +338,7 @@ export function mcpConfig(runId: string, ventureId: string, folder?: string): { 
     mcpServers: {
       orbit: {
         command: process.execPath,
-        args: ["--import", tsx, cli, "agent-tools", "--run", runId, "--venture", ventureId, ...(folder !== undefined ? ["--folder", folder] : [])],
+        args: ["--import", tsx, cli, ...tail],
       },
     },
   }

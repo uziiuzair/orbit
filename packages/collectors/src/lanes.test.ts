@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFile
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { computeLanes } from "./lanes.ts"
+import { computeLanes, listWorktrees } from "./lanes.ts"
 
 // Every git call lanes.ts makes goes through execFileSync; wrapping it lets the
 // cache tests count spawns per repo without changing what git does.
@@ -82,6 +82,14 @@ describe("computeLanes", () => {
     expect(lanes).toHaveLength(1)
     expect(lanes[0]).toMatchObject({ id: "demo:lane-x", state: "open", ahead: 1, merged_at: null })
     expect(lanes[0]!.worktree!.endsWith(".claude/worktrees/x")).toBe(true)
+  })
+
+  it("worktree paths with quotes and non-ASCII come back raw", () => {
+    // Newer git quotes such paths in `worktree list --porcelain` unless -z is given.
+    const wt = worktree(`q"é x`, "lane-q")
+    const paths = listWorktrees(repo)
+    expect(paths.map((w) => w.path)).toEqual([repo, wt])
+    expect(paths[1]).toEqual({ path: wt, branch: "lane-q" })
   })
 
   it("idle lane, and open again with recent session activity", () => {

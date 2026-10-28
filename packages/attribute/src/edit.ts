@@ -10,6 +10,9 @@ import { globMatcher, parseVentures, titleCase, venturesPath, type VentureConfig
  * re-parsed before it is written: a bad edit never reaches the file.
  */
 
+/** Never fold a long line: a folder path with a space must stay on one line the founder can read and grep. */
+export const VENTURES_WRITE = { lineWidth: 0 } as const
+
 export function setTracked(text: string, id: string, track: boolean): string {
   const doc = parseDocument(text)
   if (!doc.hasIn(["ventures", id])) throw new Error(`no venture "${id}" in ventures.yml`)
@@ -17,7 +20,7 @@ export function setTracked(text: string, id: string, track: boolean): string {
   // key rather than leaving noise in a file the founder reads.
   if (track) doc.deleteIn(["ventures", id, "track"])
   else doc.setIn(["ventures", id, "track"], false)
-  const out = doc.toString()
+  const out = doc.toString(VENTURES_WRITE)
   parseVentures(out)
   return out
 }
@@ -33,7 +36,7 @@ export function renameVenture(text: string, id: string, name: string): string {
   const doc = parseDocument(text)
   if (!doc.hasIn(["ventures", id])) throw new Error(`no venture "${id}" in ventures.yml`)
   doc.setIn(["ventures", id, "name"], clean)
-  const out = doc.toString()
+  const out = doc.toString(VENTURES_WRITE)
   parseVentures(out)
   return out
 }
@@ -43,7 +46,7 @@ export function addVenture(text: string, id: string, folders: string[], name: st
   const doc = parseDocument(text)
   if (doc.hasIn(["ventures", id])) throw new Error(`venture "${id}" already exists`)
   doc.setIn(["ventures", id], doc.createNode({ name, folders }))
-  const out = doc.toString()
+  const out = doc.toString(VENTURES_WRITE)
   parseVentures(out)
   return out
 }
@@ -83,7 +86,7 @@ export function moveFolder(text: string, folder: string, from: string, to: strin
   if (!target) doc.setIn(["ventures", to, "folders"], doc.createNode([folder]))
   else if (!target.toJSON().includes(folder)) doc.addIn(["ventures", to, "folders"], folder)
   release(doc, from, literal)
-  const out = doc.toString()
+  const out = doc.toString(VENTURES_WRITE)
   parseVentures(out)
   return out
 }
@@ -96,7 +99,7 @@ export function splitFolder(text: string, folder: string, from: string, newId: s
   const { literal } = claim(doc, from, folder)
   doc.setIn(["ventures", newId], doc.createNode({ name: titleCase(newId), folders: [folder] }))
   release(doc, from, literal)
-  const out = doc.toString()
+  const out = doc.toString(VENTURES_WRITE)
   parseVentures(out)
   return out
 }
@@ -110,7 +113,7 @@ export function setGaProperties(text: string, id: string, ids: string[]): string
   if (!doc.hasIn(["ventures", id])) throw new Error(`no venture "${id}" in ventures.yml`)
   if (ids.length === 0) doc.deleteIn(["ventures", id, "ga_properties"])
   else doc.setIn(["ventures", id, "ga_properties"], doc.createNode([...new Set(ids)]))
-  const out = doc.toString()
+  const out = doc.toString(VENTURES_WRITE)
   parseVentures(out)
   return out
 }

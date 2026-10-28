@@ -1,14 +1,12 @@
 import { spawn, type ChildProcess } from "node:child_process"
 import { existsSync } from "node:fs"
-import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { join } from "node:path"
 import { Cron } from "croner"
-import { open } from "@orbit/db"
+import { assetPath, open, packageRoot } from "@orbit/db"
 import { loadConfig } from "./config.ts"
 import { makeLogger } from "./log.ts"
 import { runAll, runStage } from "./pipeline.ts"
 
-const WEB = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "apps", "web")
 const MISSED_AFTER_MS = 20 * 3_600_000
 
 /**
@@ -65,17 +63,24 @@ export function startDaemon({ foreground }: { foreground: boolean }): void {
 }
 
 /**
- * Bound to 127.0.0.1 only. The packaged standalone server when its static
- * assets sit beside it (the publish step copies them, docs/06), `next start`
- * over a plain build, `next dev` otherwise.
+ * Bound to 127.0.0.1 only. Installed: the shipped standalone server, told where
+ * the package is (ORBIT_PKG) so its bundled code never has to guess. In a
+ * checkout: the standalone server when its static assets sit beside it (the
+ * publish step copies them, docs/06), `next start` over a plain build, `next dev`
+ * otherwise.
  */
 function startWeb(port: number, foreground: boolean): ChildProcess {
-  const standalone = join(WEB, ".next", "standalone", "apps", "web")
+  const { root, kind } = packageRoot()
+  const web = assetPath("web")
   const env = { ...process.env, PORT: String(port), HOSTNAME: "127.0.0.1" }
   const stdio = foreground ? "inherit" : "ignore"
+  if (kind === "installed") {
+    return spawn(process.execPath, [join(web, "server.js")], { env: { ...env, ORBIT_PKG: root }, stdio })
+  }
+  const standalone = join(web, ".next", "standalone", "apps", "web")
   if (existsSync(join(standalone, ".next", "static"))) {
     return spawn(process.execPath, [join(standalone, "server.js")], { env, stdio })
   }
-  const mode = existsSync(join(WEB, ".next", "BUILD_ID")) ? "start" : "dev"
-  return spawn("pnpm", ["exec", "next", mode, "-H", "127.0.0.1", "-p", String(port)], { cwd: WEB, env, stdio })
+  const mode = existsSync(join(web, ".next", "BUILD_ID")) ? "start" : "dev"
+  return spawn("pnpm", ["exec", "next", mode, "-H", "127.0.0.1", "-p", String(port)], { cwd: web, env, stdio })
 }

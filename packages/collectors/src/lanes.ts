@@ -85,17 +85,24 @@ export interface Worktree {
   branch: string | null
 }
 
-/** The first entry is the main checkout; detached and bare entries have no branch. */
+/**
+ * The first entry is the main checkout; detached and bare entries have no branch.
+ * `-z` keeps paths raw: without it, newer git quotes paths holding `"`, `\` or
+ * non-ASCII characters.
+ */
 export function listWorktrees(folder: string): Worktree[] {
   const out: Worktree[] = []
-  for (const block of git(folder, ["worktree", "list", "--porcelain"]).split("\n\n")) {
-    let path = ""
-    let branch: string | null = null
-    for (const line of block.split("\n")) {
-      if (line.startsWith("worktree ")) path = line.slice("worktree ".length)
-      else if (line.startsWith("branch refs/heads/")) branch = line.slice("branch refs/heads/".length)
+  let path = ""
+  let branch: string | null = null
+  // Fields end in NUL and an empty field ends an entry.
+  for (const field of git(folder, ["worktree", "list", "--porcelain", "-z"]).split("\0")) {
+    if (field.startsWith("worktree ")) path = field.slice("worktree ".length)
+    else if (field.startsWith("branch refs/heads/")) branch = field.slice("branch refs/heads/".length)
+    else if (field === "") {
+      if (path) out.push({ path, branch })
+      path = ""
+      branch = null
     }
-    if (path) out.push({ path, branch })
   }
   return out
 }

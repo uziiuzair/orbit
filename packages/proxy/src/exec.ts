@@ -2,8 +2,8 @@ import { execFile, execFileSync, spawn } from "node:child_process"
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
+import { assetPath } from "@orbit/db/package-root"
 import { orbitHome } from "@orbit/db/paths"
 import { ALLOWED, checkCommand, GIT_PREFIX, proxyEnv, resolvesInside } from "./policy.ts"
 
@@ -35,10 +35,6 @@ export interface Limits {
 }
 
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec"
-// Not a URL built relative to import.meta.url: inside the Next server bundle webpack
-// makes that an asset import whose URL object node:fs rejects. A bare import.meta.url is
-// inlined as this source file's file:// URL, so the profile next to it is found.
-const PROFILE = join(dirname(fileURLToPath(import.meta.url)), "sandbox.sb")
 const TRUNCATED = "\n[output truncated by Orbit]"
 
 // False when the sandbox wall is missing (not macOS, or sandbox-exec removed): commands
@@ -226,7 +222,7 @@ export function sandboxCommand(argv: string[], roots: string[], allowed: Record<
     }
   }
 
-  template ??= readFileSync(PROFILE, "utf8")
+  template ??= readFileSync(assetPath("sandbox.sb"), "utf8")
   // An empty (allow process-exec) would allow every exec, so a rule is written only
   // when it names something.
   const profile = template

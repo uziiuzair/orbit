@@ -79,6 +79,14 @@ Founder direction (2026-10-28, waiting history, Dig and Fix). Spec in `docs/supe
 - **Fix hands off, and does nothing else.** It writes a redacted brief to `~/.orbit/handoffs/<id>.md` (0600, at most 48 KB, untrusted text fenced as background) and opens Claude Code from it: in Conduit when its v2 command-line shim is on PATH, else a Terminal window on macOS, else a command to copy (`fix.open` overrides). Agent issues get a fresh worktree via `claude --worktree fix-<slug>-<id6>`; facts issues run in place (main checkout, or the worktree they are about). No permission-loosening flag is ever passed.
 - **The panel.** Rows open a right-hand panel at `?issue=<id>` (Back closes it) with Dig, Fix and History under hairline rules; the Fix sentence is a preview computed at page load without writing a brief or a hand-off row.
 
+## D17 Ship as one npm package; Orbit finds its own files; projects live in any folder
+Founder direction (2026-10-28). Spec in `docs/superpowers/specs/2026-10-28-npm-release-design.md`.
+
+- **One platform-neutral tarball.** `@ooozzy/orbit` ships `dist/` only: the esbuild CLI bundle, migrations, `sandbox.sb` and the Next standalone server with a flat, symlink-free `node_modules` (npm pack drops symlinks). No native binary is shipped. `better-sqlite3` is the single runtime dependency and npm installs it for the user's platform; `sharp`, `@img/*` and `typescript` are pruned. Release is `pnpm build:dist && pnpm pack:check`, plus a CI pack job on macOS and Ubuntu; the owner of the `@ooozzy` scope publishes by hand. Rejected: per-platform tarballs and shipping prebuilt binaries (more to publish, more to get wrong).
+- **`packageRoot()` and `assetPath()`** in `@orbit/db` are the one answer to "where are Orbit's own files", for an install and a checkout alike. Module-relative paths (`new URL(..., import.meta.url)`) are banned, since inside the Next bundle they resolve into `.next/server/chunks`; a test guards it. The daemon hands its web child `ORBIT_PKG`.
+- **Projects are any folder.** The `~/ooozzy` assumption is gone. `projectsRoot` (default `null`) replaces `ooozzyRoot`, which is still read when `projectsRoot` is unset and never written. `orbit init` works with no root; `orbit add <folder>` and the Ventures page add a folder from anywhere, stored once as its real absolute path (`~`, spaces, trailing slashes and symlinks normalised), refusing one a venture already covers. A folder without `.git` is added with a warning.
+- **Unchanged:** the stack, the ledger rules and the proxy boundary (D15). Background service install (launchd, systemd) and hooks remain unbuilt, so a global install runs with `orbit start --foreground`.
+
 ## Open questions (verify at build time)
 - Claude Code `-p` structured output flag and envelope field names on the installed version.
 - Codex `exec --output-schema` and JSONL event names on the installed version.

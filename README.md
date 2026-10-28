@@ -13,12 +13,23 @@ Design rule: **the model phrases, it never retrieves and never asserts.** Collec
 
 ## Install
 
+Requirements:
+
+- Node 22 or newer, and git.
+- The Claude Code CLI, logged in (`claude auth status` should say so). Briefings run through it.
+- Gmail, if you want email in briefings: connect it as a connector in your Claude account. Orbit only ever reads it.
+- macOS for the command sandbox around briefing runs. Linux works without the sandbox (untested); `orbit doctor` says which you have.
+
 ```bash
 npm i -g @ooozzy/orbit     # package is scoped; the binary is plain `orbit`
-orbit init                 # creates ~/.orbit, writes ventures.yml from ~/ooozzy/*
-orbit start                # installs the launchd agent and starts the daemon
-open http://localhost:7331
+orbit init                 # creates ~/.orbit; needs no projects folder
+orbit add ~/code/my-app    # add a project from any folder (repeat per project)
+orbit doctor               # checks node, git, claude and its login, the sandbox, the database
+orbit start --foreground   # web server + nightly schedule, in this terminal
+open http://127.0.0.1:7331
 ```
+
+`orbit init --root <dir>` is optional: it saves `projectsRoot` and scaffolds `ventures.yml` from the git repos in that folder. `orbit add <folder> [--venture <id>] [--name <name>]` takes any absolute or `~` path, stores its real path once, and warns (but still adds it) when the folder has no `.git`. Running in the background as a service is not built yet, so `orbit start` without `--foreground` says so.
 
 `orbit` and `orbit-cli` are taken on npm (checked 2026-10-27). `@ooozzy/orbit` is free. The `bin` entry is still named `orbit`.
 
@@ -26,17 +37,17 @@ open http://localhost:7331
 
 | Command | What it does |
 |---|---|
-| `orbit init` | Create `~/.orbit/`, DDL, `ventures.yml` scaffold from `~/ooozzy/*` folders |
-| `orbit start` / `stop` / `restart` | Manage the daemon (launchd on macOS, systemd user unit on Linux) |
-| `orbit status` | Daemon health, last run, next run, provider in use |
-| `orbit run [collect\|attribute\|snapshot\|brief\|all]` | Run a pipeline stage now, in the foreground |
-| `orbit provider use <claude-cli\|codex-cli\|anthropic\|openai>` | Pick the model provider |
+| `orbit init [--root <dir>] [--vault <dir>]` | Create `~/.orbit/` and the DDL; with `--root`, scaffold `ventures.yml` from that folder's repos |
+| `orbit add <folder> [--venture <id>] [--name <name>]` | Add a project from any folder, as a new venture or to one you have (`--venture`) |
+| `orbit doctor` | Check node, better-sqlite3, git, `~/.orbit`, config, ventures, secrets permissions, database integrity, the claude CLI and its login, the sandbox, Google Analytics |
+| `orbit start --foreground` | Run the daemon (web server and nightly schedule) in this terminal. Without `--foreground` it says the background service is not built yet |
+| `orbit daemon` | The daemon process itself, for a service manager to launch |
+| `orbit open` | Open the cockpit in the browser |
+| `orbit run <collect\|attribute\|snapshot\|select\|narrate\|validate\|render\|all> [--date YYYY-MM-DD]` | Run a pipeline stage now, in the foreground |
 | `orbit connect ga` | Sign in to Google Analytics (read-only) for the traffic block |
-| `orbit connect <service>` | Register a connector (provider-native MCP or Orbit-owned OAuth); only `ga` is built |
-| `orbit brief <id>` | Prepare a venture's briefing now and print the validation report (spends model usage) |
-| `orbit mcp` | Serve Orbit itself as an MCP server over stdio |
-| `orbit review` | Open the attribution review queue |
-| `orbit doctor` | Check CLIs, keys, hooks, launchd, DB integrity |
+| `orbit brief <venture>` | Run a venture's briefing now and print the validation report (spends model usage) |
+| `orbit dig <issue>` | Dig into one issue now and print the validated result (spends model usage) |
+| `orbit --version` | Print the installed version |
 
 ## Layout on disk
 
@@ -44,11 +55,10 @@ open http://localhost:7331
 ~/.orbit/
   orbit.sqlite        WAL; registry, snapshots, ledger, briefs
   ventures.yml        source of truth for venture ids and attribution rules
-  config.json         provider, port, schedule, vault path
+  config.json         provider, port, schedule, vault path, projectsRoot (null by default)
   secrets.env         API keys, chmod 600, never synced
   out/YYYY-MM-DD/     raw provider responses, validator reports, logs
-  hooks/              scripts installed into Claude Code / Codex / Cursor hook configs
-~/ooozzy/<product>/   repos; the folder name is the join key for every coding agent
+<any folder>/         repos you added with `orbit add`; the folder is the join key for every coding agent
 <vault>/orbit/        Obsidian projection (journal + brief), never source of truth
 ```
 
@@ -64,6 +74,24 @@ pnpm test && pnpm typecheck
 ```
 
 Built so far: phase 0 scaffold (db + DDL, `init`, `doctor`, `run`, `start --foreground`), the `git` collector, the deterministic rungs of the attribution ladder, the orbit dashboard, the Ventures roster, the venture page (briefing, lane map, traffic, inbox), the briefing agent behind the command proxy with its sandbox, Gmail reads through the Claude Code connector, and the Google Analytics collector. Not yet: launchd install, other collectors, the cross-venture daily brief and timeline narration, the Orbit MCP server, hooks.
+
+## Releasing
+
+Publishing is the owner of the `@ooozzy` npm scope's job, by hand. Publish the exact bytes the pack check passed, never a fresh rebuild: plain `npm publish` runs `prepack`, which rebuilds `dist/`.
+
+Either publish the tarball CI checked (the `orbit-tarball` artifact of the macOS `pack` job):
+
+```bash
+npm publish ooozzy-orbit-<version>.tgz --access public
+```
+
+or build, check and publish from the same tree, skipping the rebuild:
+
+```bash
+pnpm build:dist && pnpm pack:check && npm publish --ignore-scripts --access public
+```
+
+`pnpm pack:check` uses a temp prefix and a temp HOME, a stub `claude` and no model call, and fails if any shipped file holds the builder's repo path or home folder. `prepack` stays for a plain `npm pack`. Details of what the tarball holds are in [docs/06-cli-and-daemon.md](docs/06-cli-and-daemon.md).
 
 ## Specs
 

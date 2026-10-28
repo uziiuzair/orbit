@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from "node:child_process"
 import { existsSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { dbPath, open, orbitHome } from "@orbit/db"
+import { dbPath, open, orbitHome, packageRoot } from "@orbit/db"
 import { loadVentures, venturesPath } from "@orbit/attribute"
 import { loadConfig } from "@orbit/daemon"
 import { loadToken } from "@orbit/collectors"
@@ -49,6 +49,36 @@ async function claudeChecks(): Promise<Check[]> {
   return [{ name: "claude CLI", ok: true, detail: v.detail }, login]
 }
 
+/**
+ * How to rebuild the native module from source. better-sqlite3 13 ships prebuilt
+ * binaries and has no install script, so `npm rebuild` and `pnpm rebuild` do nothing;
+ * its own build-release script compiles build/Release/better_sqlite3.node, which it
+ * loads when no prebuilt binary fits. The folder is the package's own nested copy (an
+ * install) or the checkout's, from where Orbit runs; else under npm's global root.
+ * `from` is where packageRoot starts looking (tests).
+ */
+export function rebuildHint(from?: string): string {
+  let root: string | null = null
+  try {
+    root = packageRoot(from).root
+  } catch {
+    // fall back to the global install
+  }
+  const dir = root ? `"${join(root, "node_modules", "better-sqlite3")}"` : `"$(npm root -g)/@ooozzy/orbit/node_modules/better-sqlite3"`
+  return `npm run build-release --prefix ${dir}`
+}
+
+/**
+ * The OS sandbox around agent commands is macOS only. Elsewhere its absence is expected,
+ * so only a Mac without /usr/bin/sandbox-exec fails.
+ */
+export function sandboxCheck(platform: NodeJS.Platform = process.platform, available: boolean = sandboxed): Check {
+  const name = "sandbox-exec"
+  if (platform !== "darwin") return { name, ok: true, detail: "not on macOS; agent commands run behind the command policy only" }
+  if (!available) return { name, ok: false, detail: "missing /usr/bin/sandbox-exec; agent commands run without the OS sandbox" }
+  return { name, ok: true, detail: "available" }
+}
+
 export async function doctor(): Promise<Check[]> {
   return [
     check("node >= 22", () => {
@@ -62,7 +92,8 @@ export async function doctor(): Promise<Check[]> {
         db.close()
         return "native module ok"
       } catch (e) {
-        throw new Error(`${(e as Error).message}; rebuild with: pnpm rebuild better-sqlite3`)
+        // check() keeps the first line only, so the hint goes on it.
+        throw new Error(`${(e as Error).message.split("\n")[0]}; rebuild with: ${rebuildHint()}`)
       }
     }),
     check("git on PATH", () => execFileSync("git", ["--version"], { encoding: "utf8" }).trim()),
@@ -92,10 +123,7 @@ export async function doctor(): Promise<Check[]> {
     }),
     ...(await claudeChecks()),
     // Without it the agent's exec tool still runs, but only behind the command policy.
-    check("sandbox-exec", () => {
-      if (!sandboxed) throw new Error("not available; agent commands run without the OS sandbox")
-      return "available"
-    }),
+    sandboxCheck(),
     // Not an error: GA is optional, and the venture page hides traffic without it.
     check("google analytics", () => (loadToken() ? "token present" : "not connected (orbit connect ga)")),
   ]

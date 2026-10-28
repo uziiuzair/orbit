@@ -41,7 +41,14 @@ export function venturesPath(): string {
 }
 
 export function parseVentures(text: string): VentureConfig[] {
-  const file = VenturesFile.parse(parse(text) ?? {})
+  // A file with nothing but comments (what `orbit init` writes without a projects root) has
+  // no ventures yet. Anything else must say `ventures:`, so a typo'd key or a truncated
+  // file is reported rather than read as an empty orbit.
+  const raw: unknown = parse(text) ?? { ventures: {} }
+  if (raw !== null && typeof raw === "object" && "ventures" in raw && raw.ventures === null) {
+    throw new Error("the `ventures:` line has nothing under it; list a venture under it, or write `ventures: {}`")
+  }
+  const file = VenturesFile.parse(raw)
   return Object.entries(file.ventures).map(([id, v]) => {
     if (RESERVED_IDS.has(id)) throw new Error(`ventures.yml: "${id}" is reserved`)
     return { ...v, id, name: v.name ?? titleCase(id) }

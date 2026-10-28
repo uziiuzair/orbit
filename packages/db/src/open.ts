@@ -1,12 +1,10 @@
 import Database from "better-sqlite3"
 import { mkdirSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { assetPath } from "./package-root.ts"
 import { dbPath, rfc3339 } from "./paths.ts"
 
 export type DB = Database.Database
-
-const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), "..", "migrations")
 
 /** Open read-write with WAL and foreign keys, then apply pending migrations. */
 export function open(file: string = dbPath()): DB {
@@ -30,7 +28,7 @@ export function openReadonly(file: string = dbPath()): DB {
   return db
 }
 
-export function migrate(db: DB, dir: string = MIGRATIONS): string[] {
+export function migrate(db: DB, dir: string = assetPath("migrations")): string[] {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_version (
     version    INTEGER PRIMARY KEY,
     name       TEXT NOT NULL,

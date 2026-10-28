@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -147,9 +147,10 @@ describe("planOpen", () => {
       const brief = join(d, "it's a \"brief\".md")
       writeFileSync(brief, "hello")
       const p = planOpen({ mode: "copy", platform: "linux", shim: null, conduitAppInstalled: false, repoPath: d, cwd: d, slug: null, name: "x", briefPath: brief })
-      // No claude on PATH: the shell reports it, then Orbit's line follows.
-      const out = execFileSync("/bin/sh", ["-c", `${p.command} 2>/dev/null`], { env: { PATH: "/usr/bin:/bin" }, encoding: "utf8" })
-      expect(out).toBe("Orbit: Claude Code could not start the fix session; see the message above.\n")
+      // No claude on PATH: the shell reports it on stderr, then Orbit's line follows on stdout.
+      const r = spawnSync("/bin/sh", ["-c", p.command], { env: { PATH: "/usr/bin:/bin" }, encoding: "utf8" })
+      expect(r.stderr).toMatch(/claude/)
+      expect(r.stdout).toBe("Orbit: Claude Code could not start the fix session; see the message above.\n")
     } finally {
       rmSync(d, { recursive: true, force: true })
     }
@@ -497,11 +498,13 @@ describe("startFixFor", () => {
       expect(realpathSync(readFileSync(join(d, "pwd.txt"), "utf8").trim())).toBe(realpathSync(wtPath))
       expect(readFileSync(join(d, "arg.txt"), "utf8")).toBe(`Fix it: "now" and $(not run) 'please'`)
       expect(git(repo, "branch", "--list", `worktree-${slug}`).toString()).toContain(`worktree-${slug}`)
-      expect(git(repo, "worktree", "list").toString()).toContain(wtPath)
+      expect(git(repo, "worktree", "list", "--porcelain", "-z").toString()).toContain(`worktree ${wtPath}\0`)
 
       // A second run finds the worktree there: git refuses and Orbit's line explains.
-      const again = execFileSync("/bin/sh", ["-c", `${p.command} 2>/dev/null`], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: process.env.HOME! }, encoding: "utf8" })
-      expect(again).toBe("Orbit: Claude Code could not start the fix session; see the message above.\n")
+      // git's refusal is captured, not left on the test run's stderr.
+      const again = spawnSync("/bin/sh", ["-c", p.command], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: process.env.HOME! }, encoding: "utf8" })
+      expect(again.stdout).toBe("Orbit: Claude Code could not start the fix session; see the message above.\n")
+      expect(again.stderr).toContain("already exists")
     } finally {
       rmSync(d, { recursive: true, force: true })
     }
