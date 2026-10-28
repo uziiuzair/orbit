@@ -5,5 +5,7 @@ export default defineConfig({
   oxc: { jsx: { runtime: "automatic" } },
   test: {
     include: ["packages/*/src/**/*.test.ts", "apps/web/lib/**/*.test.ts"],
+    // A temp ORBIT_HOME and HOME for every test file, and stubbed osascript and conduit.
+    setupFiles: ["./vitest.setup.ts"],
   },
 })
