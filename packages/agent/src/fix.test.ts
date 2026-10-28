@@ -147,9 +147,10 @@ describe("planOpen", () => {
       const brief = join(d, "it's a \"brief\".md")
       writeFileSync(brief, "hello")
       const p = planOpen({ mode: "copy", platform: "linux", shim: null, conduitAppInstalled: false, repoPath: d, cwd: d, slug: null, name: "x", briefPath: brief })
-      // No claude on PATH: the shell reports it, then Orbit's line follows.
-      const out = execFileSync("/bin/sh", ["-c", `${p.command} 2>/dev/null`], { env: { PATH: "/usr/bin:/bin" }, encoding: "utf8" })
-      expect(out).toBe("Orbit: Claude Code could not start the fix session; see the message above.\n")
+      // No claude on PATH: the shell reports it on stderr, then Orbit's line follows on stdout.
+      const r = spawnSync("/bin/sh", ["-c", p.command], { env: { PATH: "/usr/bin:/bin" }, encoding: "utf8" })
+      expect(r.stderr).toMatch(/claude/)
+      expect(r.stdout).toBe("Orbit: Claude Code could not start the fix session; see the message above.\n")
     } finally {
       rmSync(d, { recursive: true, force: true })
     }

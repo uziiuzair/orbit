@@ -25,7 +25,7 @@ import { delimiter, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const ALLOWED_FILES = (p) => ["package.json", "README.md", "LICENSE"].includes(p) || p.startsWith("dist/")
-const FORBIDDEN_FILES = /\.env|secrets|\.superpowers|\.claude\/|\.test\.|fixtures/
+const FORBIDDEN_FILES = /\.env|secrets|\.superpowers|\.claude\/|\.test\.|\.spec\.|__tests__|fixtures/i
 const BAD_LOG = /Cannot find module|ENOENT|could not record|no such file/i
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
@@ -236,8 +236,20 @@ async function serve(orbit, pkg, venture) {
     console.log("server log clean")
   } finally {
     await stopGroup(daemon)
+    // The web child may outlive a daemon that died early; nothing in the group survives.
+    killGroup(daemon.pid)
   }
   console.log("--- server log ---\n" + log.trimEnd())
+}
+
+/** SIGKILL a process group, ignoring one that is already gone. */
+function killGroup(pid) {
+  if (pid === undefined) return
+  try {
+    process.kill(-pid, "SIGKILL")
+  } catch (e) {
+    if (e.code !== "ESRCH") throw e
+  }
 }
 
 /** SIGTERM the daemon's process group (it stops its web child), SIGKILL it after 10 s. */
@@ -253,10 +265,25 @@ async function stopGroup(child, signal = "SIGTERM") {
   if (!done && signal !== "SIGKILL") await stopGroup(child, "SIGKILL")
 }
 
-async function main() {
-  if (!existsSync(join(root, "dist", "cli.js")) || !existsSync(join(root, "dist", "web", "server.js"))) {
+/**
+ * The check certifies a build of this commit, not whatever dist/ happens to hold:
+ * dist/BUILD_INFO.json must carry HEAD's sha. Uncommitted changes only warn, since
+ * the build may or may not include them.
+ */
+function distMatchesHead() {
+  const info = join(root, "dist", "BUILD_INFO.json")
+  if (!existsSync(join(root, "dist", "cli.js")) || !existsSync(join(root, "dist", "web", "server.js")) || !existsSync(info)) {
     fail("dist/ is not built; run `pnpm build:dist` first")
   }
+  const { sha } = JSON.parse(readFileSync(info, "utf8"))
+  const head = must("git", ["rev-parse", "HEAD"], { cwd: root, env: process.env }).trim()
+  if (sha !== head) fail(`dist/ was built from ${sha ?? "an unknown commit"}, not HEAD ${head}; run \`pnpm build:dist\` again`)
+  const dirty = must("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: root, env: process.env }).trim()
+  if (dirty) console.error(`warning: the working tree has uncommitted changes; dist/ may not match HEAD exactly:\n${dirty}`)
+}
+
+async function main() {
+  distMatchesHead()
   console.log(`temp: ${tmp}`)
   const tarball = packTarball()
 
@@ -292,6 +319,19 @@ async function main() {
   console.log("\npack check PASS")
 }
 
+/** Remove the temp folder; a process still writing there gets one short retry. Never throws. */
+function removeTemp() {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      rmSync(tmp, { recursive: true, force: true })
+      return
+    } catch (e) {
+      if (attempt === 1) console.error(`cleanup: could not remove ${tmp}: ${e instanceof Error ? e.message : e}`)
+      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500)
+    }
+  }
+}
+
 let failed = false
 try {
   await main()
@@ -300,14 +340,14 @@ try {
   console.error(`\npack check FAIL: ${e instanceof Error ? e.message : e}`)
 } finally {
   for (const c of children) {
-    if (c.exitCode !== null || c.pid === undefined) continue
     try {
-      process.kill(groupLeaders.has(c) ? -c.pid : c.pid, "SIGKILL")
-    } catch {
-      // already gone
+      if (groupLeaders.has(c)) killGroup(c.pid)
+      else if (c.exitCode === null) c.kill("SIGKILL")
+    } catch (e) {
+      console.error(`cleanup: could not stop pid ${c.pid}: ${e instanceof Error ? e.message : e}`)
     }
   }
   if (failed && process.env.ORBIT_PACK_KEEP) console.error(`kept ${tmp}`)
-  else rmSync(tmp, { recursive: true, force: true })
+  else removeTemp()
 }
 process.exit(failed ? 1 : 0)
