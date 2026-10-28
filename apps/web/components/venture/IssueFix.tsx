@@ -4,10 +4,10 @@ import { useRouter } from "next/navigation"
 import { useState, useTransition } from "react"
 import { startFix } from "../../app/v/[id]/actions"
 import type { IssueView } from "../../lib/data"
+import type { ActionCode, FixStarted } from "../../lib/issue-actions"
 import { COPY_LINE, fixOutcome } from "../../lib/issue-view"
 
-type Result = Awaited<ReturnType<typeof startFix>>
-type Outcome = { result: Result; folder: string | null } | { error: string }
+type Outcome = { result: FixStarted; folder: string | null } | { error: string; code: ActionCode }
 
 const PICK = "Pick a folder for this fix."
 
@@ -21,9 +21,11 @@ const outcomes = new Map<string, Outcome>()
 export async function runFix(ventureId: string, issueId: string, folder?: string): Promise<Outcome> {
   let outcome: Outcome
   try {
-    outcome = { result: await startFix(ventureId, issueId, folder), folder: folder ?? null }
-  } catch (e) {
-    outcome = { error: (e as Error).message }
+    const r = await startFix(ventureId, issueId, folder)
+    outcome = r.ok ? { result: r, folder: folder ?? null } : { error: r.error, code: r.code }
+  } catch {
+    // The action itself never throws; this is the request not reaching the server.
+    outcome = { error: "Orbit did not answer. Check that it is running, then try again.", code: "error" }
   }
   outcomes.set(issueId, outcome)
   return outcome
@@ -67,7 +69,7 @@ export default function IssueFix({
   const [copied, setCopied] = useState(false)
   const [pending, startTransition] = useTransition()
 
-  const asked = outcome !== null && "error" in outcome && outcome.error === PICK
+  const asked = outcome !== null && "code" in outcome && outcome.code === "pick-folder"
   const picking = (plan.repo === null || asked) && folders.length > 1
   const shown = folder ?? (picking ? null : (folders[0] ?? null))
   // No folder yet: only a sentence the plan gives without one (a preview that failed) is shown.

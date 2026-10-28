@@ -9,6 +9,7 @@ import { SourceList } from "./Source"
 type Status = "idle" | "queued" | "running"
 
 const POLL_MS = 3_000
+const NO_ANSWER = "Orbit did not answer. Check that it is running, then try again."
 
 /**
  * The Dig section: the latest Dig (where it stands, what happened lately, the next
@@ -70,10 +71,11 @@ export default function IssueDig({
     setError(null)
     startTransition(async () => {
       try {
-        await startDig(ventureId, issueId)
-        setStatus((s) => (s === "idle" ? "queued" : s))
-      } catch (e) {
-        setError((e as Error).message)
+        const r = await startDig(ventureId, issueId)
+        if (r.ok) setStatus((s) => (s === "idle" ? "queued" : s))
+        else setError(r.error)
+      } catch {
+        setError(NO_ANSWER)
       }
     })
   }

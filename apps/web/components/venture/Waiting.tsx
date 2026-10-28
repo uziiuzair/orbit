@@ -97,10 +97,11 @@ function Row({ ventureId, item }: { ventureId: string; item: WaitingItem }) {
     setBusy("dig")
     startTransition(async () => {
       try {
-        await startDig(ventureId, issueId)
-        openIssue(router, issueId, "dig")
-      } catch (err) {
-        setError((err as Error).message)
+        const r = await startDig(ventureId, issueId)
+        if (r.ok) openIssue(router, issueId, "dig")
+        else setError(r.error)
+      } catch {
+        setError("Orbit did not answer. Check that it is running, then try again.")
       } finally {
         setBusy(null)
       }

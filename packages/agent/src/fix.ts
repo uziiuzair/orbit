@@ -142,6 +142,23 @@ export async function executeOpen(plan: OpenPlan, spawnFn: typeof spawn = spawn)
   })
 }
 
+/**
+ * A Fix or Dig refused for a reason the panel acts on: "pick-folder" shows the folder
+ * picker, "unknown-issue" asks for a refresh. The code travels in a server action's
+ * result, since production builds hide a thrown error's message from the browser.
+ */
+export class IssueRefusal extends Error {
+  constructor(
+    readonly code: "pick-folder" | "unknown-issue",
+    message: string,
+  ) {
+    super(message)
+    this.name = "IssueRefusal"
+  }
+}
+
+export const UNKNOWN_ISSUE = "That issue is no longer known to Orbit. Refresh the page."
+
 export interface FixDeps {
   spawnFn?: typeof spawn
   platform?: NodeJS.Platform
@@ -180,7 +197,7 @@ function chooseFolder(issue: IssueRow, venture: VentureConfig, repoPath: string 
     if (named.length === 1) return named[0]!
   }
   if (folders.length === 1) return folders[0]!
-  throw new Error("Pick a folder for this fix.")
+  throw new IssueRefusal("pick-folder", "Pick a folder for this fix.")
 }
 
 /** Where a facts issue opens: the worktree it is about, or the repo's main checkout. */
@@ -259,7 +276,7 @@ export async function startFixFor(
   const db = open()
   try {
     const issue = getIssue(db, issueId)
-    if (!issue) throw new Error("That issue is no longer known to Orbit. Refresh the page.")
+    if (!issue) throw new IssueRefusal("unknown-issue", UNKNOWN_ISSUE)
     const venture = loadVentures().find((v) => v.id === issue.venture_id)
     if (!venture) throw new Error("That issue's venture is no longer in ventures.yml.")
 
