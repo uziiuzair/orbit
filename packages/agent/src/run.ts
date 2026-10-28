@@ -209,9 +209,13 @@ export async function runBriefing(
       }
 
       // Only a briefing good enough to save is tracked, and the saved brief carries
-      // the issue id each of its waiting items was recorded as.
-      const inputs = briefingIssueInputs(venture.id, factsToWaiting(graph.facts), valid.waiting_on_you, new Map(rows.map((o) => [o.id, o])), folders)
-      const issued = recordIssues(db, { ventureId: venture.id, now, source: `brief:${runId}`, facts: inputs.facts, agent: inputs.agent })
+      // the issue id each of its waiting items was recorded as. Git's facts are read
+      // again now and stamped now: a page load may have recorded newer facts while the
+      // agent ran, and the run-start graph would resolve them or move last_seen back.
+      const recordedAt = new Date()
+      const facts = factsToWaiting(computeLanes(folders, recordedAt).facts)
+      const inputs = briefingIssueInputs(venture.id, facts, valid.waiting_on_you, new Map(rows.map((o) => [o.id, o])), folders)
+      const issued = recordIssues(db, { ventureId: venture.id, now: recordedAt, source: `brief:${runId}`, facts: inputs.facts, agent: inputs.agent })
       inputs.agentIndex.forEach((at, k) => {
         valid.waiting_on_you[at]!.issue_id = issued.agent[k]!
       })

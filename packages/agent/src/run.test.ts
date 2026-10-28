@@ -6,8 +6,10 @@ import { fileURLToPath } from "node:url"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
-import { finishAgentRun, getIssue, observations, open, outDir, saveBrief, startAgentRun, syncVentures, upsertSnapshots, utcDate, type DB } from "@orbit/db"
+import { computeLanes, factsToWaiting } from "@orbit/collectors"
+import { finishAgentRun, getIssue, issueSightings, observations, open, outDir, recordIssues, saveBrief, startAgentRun, syncVentures, upsertSnapshots, utcDate, type DB } from "@orbit/db"
 import type { AgentRunRequest, AgentRunResult, ToolEvent } from "@orbit/llm"
+import { factsIssueInputs } from "./issues.ts"
 import { encodeClaudeProjectDir } from "./roots.ts"
 import { ALLOWED_TOOLS, DISALLOWED_TOOLS, runBriefing } from "./run.ts"
 import { systemPrompt, userPrompt } from "./prompt.ts"
@@ -380,6 +382,33 @@ describe("runBriefing", () => {
     expect(prompt).toContain(`${id} | decide | Decide whether search ships`)
     expect(savedIssueId()).toBe(id)
     expect(agentIssues()).toBe(1)
+  })
+
+  it("records git's facts as they are when the brief is saved, not as they were at run start", async () => {
+    const dirtyId = `facts:app:app:dirty:${wt}`
+    const before = new Date(Date.now() - 60_000)
+    try {
+      const r = await runBriefing("app", "manual", {
+        now: before,
+        runAgent: async (req) => {
+          // While the agent runs, the founder edits a file and a page load records it.
+          writeFileSync(join(wt, "search.ts"), "export const changed = 1\n")
+          const seenAt = new Date()
+          const facts = factsToWaiting(computeLanes([app], seenAt).facts)
+          recordIssues(db, { ventureId: "app", now: seenAt, source: "facts", facts: factsIssueInputs("app", facts), agent: null })
+          return ok({ json: validJson(req.prompt) })
+        },
+      })
+      expect(r.status).toBe("ok")
+      const issue = getIssue(db, dirtyId)
+      // Not resolved by the run-start facts, and last_seen never moves backwards.
+      expect(issue).toMatchObject({ resolved_at: null })
+      expect(issue!.last_seen >= issue!.first_seen).toBe(true)
+      expect(issueSightings(db, dirtyId)).toHaveLength(1)
+      expect(getIssue(db, "facts:app:app:no-remote")!.last_seen > before.toISOString()).toBe(true)
+    } finally {
+      git(wt, ["checkout", "--", "search.ts"])
+    }
   })
 
   it("treats an issue id the model invented as new, and records nothing for a partial run", async () => {
