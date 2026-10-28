@@ -45,10 +45,13 @@ import { dayLabel, leftOffEntry, type LeftOff } from "./left-off.ts"
 import { openWorktrees, ribbonLevels, rosterStatus, venturesError } from "./roster.ts"
 
 /**
- * The UI's reads. The database is opened read-only and never migrated here;
- * the only writes the server makes go through the pipeline stages (lib/live.ts
- * and app/ventures/actions.ts), the same code `orbit run` uses. A missing
- * database or ventures.yml is a state to explain, not an error to throw.
+ * The UI's reads. Reads open the database read-only. The one write here is the
+ * venture page's issue recording (recordFactsIssues): what git's facts showed is
+ * written through open(), which migrates the database if it is behind, and a
+ * failure there is logged, never thrown. Every other write the server makes goes
+ * through the pipeline stages (lib/live.ts and app/ventures/actions.ts), the same
+ * code `orbit run` uses, or the agent's own runs. A missing database or
+ * ventures.yml is a state to explain, not an error to throw.
  */
 
 /** What a page shows instead of itself while ventures.yml does not parse. */
