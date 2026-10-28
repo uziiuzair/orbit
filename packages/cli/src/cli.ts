@@ -32,6 +32,7 @@ program
   .option("--name <name>", "name for the new venture (default: from the folder name)")
   .action((input: string, opts: { venture?: string; name?: string }) => {
     if (!existsSync(venturesPath())) return program.error("no ventures.yml yet; run `orbit init` first")
+    if (opts.venture && opts.name) console.error(`warning: --name is ignored when adding to an existing venture (${opts.venture})`)
     let folder: string
     try {
       folder = resolveFolder(input)

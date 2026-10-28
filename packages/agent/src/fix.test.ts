@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -500,8 +500,10 @@ describe("startFixFor", () => {
       expect(git(repo, "worktree", "list").toString()).toContain(wtPath)
 
       // A second run finds the worktree there: git refuses and Orbit's line explains.
-      const again = execFileSync("/bin/sh", ["-c", `${p.command} 2>/dev/null`], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: process.env.HOME! }, encoding: "utf8" })
-      expect(again).toBe("Orbit: Claude Code could not start the fix session; see the message above.\n")
+      // git's refusal is captured, not left on the test run's stderr.
+      const again = spawnSync("/bin/sh", ["-c", p.command], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: process.env.HOME! }, encoding: "utf8" })
+      expect(again.stdout).toBe("Orbit: Claude Code could not start the fix session; see the message above.\n")
+      expect(again.stderr).toContain("already exists")
     } finally {
       rmSync(d, { recursive: true, force: true })
     }

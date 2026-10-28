@@ -66,6 +66,17 @@ describe("ventures.yml", () => {
     expect(() => parseVentures("ventures:\n  unknown:\n    folders: []\n")).toThrow(/reserved/)
   })
 
+  it("reads a file of only comments, or an empty one, as no ventures yet", () => {
+    expect(parseVentures("# Add one with `orbit add <folder>`.\n")).toEqual([])
+    expect(parseVentures("")).toEqual([])
+  })
+
+  it("still refuses a file without a ventures key, and explains an empty ventures line", () => {
+    expect(() => parseVentures("venture:\n  arlo:\n    folders: []\n")).toThrow()
+    expect(() => parseVentures("defaults:\n  llm_threshold: 0.5\n")).toThrow()
+    expect(() => parseVentures("ventures:\n")).toThrow("the `ventures:` line has nothing under it")
+  })
+
   it("rejects non-slug ids", () => {
     expect(() => parseVentures("ventures:\n  Arlo:\n    folders: []\n")).toThrow()
   })

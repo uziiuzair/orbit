@@ -37,6 +37,20 @@ export function resolveFolder(input: string, cwd: string = process.cwd()): strin
   return real
 }
 
+/** A literal entry as its real path, so an entry written through a symlink still claims its folder. Null for a glob or a missing path. */
+function realEntry(entry: string): string | null {
+  if (entry.includes("*")) return null
+  try {
+    return realpathSync(expandHome(entry))
+  } catch {
+    return null
+  }
+}
+
+function covers(claimed: string | null, folder: string): boolean {
+  return claimed !== null && (folder === claimed || folder.startsWith(claimed.replace(/\/+$/, "") + "/"))
+}
+
 /**
  * ventures.yml with `folder` added: to `opts.venture` when given, else as a new
  * venture slugged from the folder name (named `opts.name`, else from the slug).
@@ -45,7 +59,7 @@ export function resolveFolder(input: string, cwd: string = process.cwd()): strin
 export function addFolder(text: string, folder: string, opts: { venture?: string; name?: string }): string {
   if (!isAbsolute(folder)) throw new Error(`${folder} is not an absolute path`)
   const ventures = parseVentures(text)
-  const owner = ventures.find((v) => v.folders.some((g) => globMatcher(g)(folder)))
+  const owner = ventures.find((v) => v.folders.some((g) => globMatcher(g)(folder) || covers(realEntry(g), folder)))
   if (owner) throw new Error(`folder already belongs to ${owner.id}`)
 
   if (opts.venture === undefined) {

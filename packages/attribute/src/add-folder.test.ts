@@ -95,6 +95,15 @@ describe("resolveFolder", () => {
     rmSync(join(real, "My Project"), { recursive: true })
   })
 
+  it("sees a folder claimed through a symlinked entry as already claimed", () => {
+    mkdirSync(join(base, "real", "app", "sub"), { recursive: true })
+    symlinkSync(join(base, "real"), join(base, "alias"))
+    const yml = `ventures:\n  app:\n    folders: ["${join(base, "alias", "app")}"]\n`
+    expect(() => addFolder(yml, resolveFolder(join(base, "real", "app")), {})).toThrow("folder already belongs to app")
+    expect(() => addFolder(yml, resolveFolder(join(base, "real", "app", "sub")), {})).toThrow("folder already belongs to app")
+    expect(parseVentures(addFolder(yml, resolveFolder(join(base, "real")), {})).map((v) => v.id)).toEqual(["app", "real"])
+  })
+
   it("refuses a path that is missing or not a directory", () => {
     writeFileSync(join(base, "file.txt"), "x")
     expect(() => resolveFolder(join(base, "nope"))).toThrow(/no folder at/)

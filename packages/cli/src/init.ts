@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { expandHome, open, orbitHome } from "@orbit/db"
 import { scaffoldVentures, venturesPath } from "@orbit/attribute"
@@ -22,7 +22,8 @@ function isDir(p: string): boolean {
 
 /**
  * `orbit init`: create ~/.orbit, apply the DDL, and scaffold config.json and
- * ventures.yml. Never overwrites a file the founder may have edited.
+ * ventures.yml. Never overwrites a file the founder may have edited; `--root` on an
+ * existing config sets `projectsRoot` and leaves every other key as it was.
  */
 export function init(opts: { root?: string; vault?: string }): string[] {
   const done: string[] = []
@@ -38,6 +39,13 @@ export function init(opts: { root?: string; vault?: string }): string[] {
       ...(opts.vault ? { vault: opts.vault } : {}),
     })
     done.push(`wrote ${configPath()}`)
+  } else if (opts.root) {
+    // Asking for a root is the one edit init makes to an existing config: only that key changes.
+    const raw = JSON.parse(readFileSync(configPath(), "utf8")) as Record<string, unknown>
+    if (raw.projectsRoot !== opts.root) {
+      writeFileSync(configPath(), JSON.stringify({ ...raw, projectsRoot: opts.root }, null, 2) + "\n")
+      done.push(`set projectsRoot to ${opts.root} in ${configPath()}`)
+    }
   }
   const config = loadConfig()
 
