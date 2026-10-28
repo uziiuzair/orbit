@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { attribute, ingestEvents, migrate, open, orbitData, syncVentures, unattributedEvents } from "./index.ts"
+import Database from "better-sqlite3"
+import { cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { attribute, ingestEvents, migrate, open, orbitData, recordObservation, startAgentRun, syncVentures, unattributedEvents } from "./index.ts"
 
 const commit = (ref: string, ts: string, subject = "/r/arlo") => ({
   source: "git://~/r/arlo",
@@ -18,6 +23,33 @@ describe("db", () => {
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view')").pluck().all()
     for (const t of ["venture", "venture_source", "metric_snapshot", "venture_latest", "events", "event_ventures", "sync_state", "agent_session", "brief", "run"]) {
       expect(tables).toContain(t)
+    }
+  })
+
+  it("004 keeps agent runs and their observations, and accepts the dig trigger", () => {
+    const migrations = join(dirname(fileURLToPath(import.meta.url)), "..", "migrations")
+    const tmp = mkdtempSync(join(tmpdir(), "orbit-mig-"))
+    try {
+      for (const f of readdirSync(migrations).filter((f) => !f.startsWith("004"))) cpSync(join(migrations, f), join(tmp, f))
+      const db = new Database(join(tmp, "t.sqlite"))
+      db.pragma("foreign_keys = ON")
+      migrate(db, tmp)
+      const run = startAgentRun(db, "presence", "manual", "claude-cli")
+      recordObservation(db, run, "t", { q: 1 }, "x")
+      recordObservation(db, run, "t", { q: 2 }, "y")
+      expect(migrate(db)).toEqual(["004_issues.sql"])
+      expect(db.prepare("SELECT COUNT(*) FROM agent_run").pluck().get()).toBe(1)
+      expect(db.prepare("SELECT COUNT(*) FROM observation").pluck().get()).toBe(2)
+      expect(db.pragma("foreign_key_check")).toEqual([])
+      expect(() => startAgentRun(db, "presence", "dig", "claude-cli")).not.toThrow()
+      expect(() =>
+        db.prepare("INSERT INTO agent_run (id, venture_id, trigger, started_at, status, provider) VALUES ('x','p','bogus','t','running','c')").run()
+      ).toThrow(/CHECK/)
+      const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all()
+      for (const t of ["issue", "issue_sighting", "dig", "handoff"]) expect(tables).toContain(t)
+      db.close()
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
     }
   })
 

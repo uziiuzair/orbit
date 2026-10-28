@@ -151,13 +151,13 @@ CREATE TABLE run (
 
 ## Agent runs and observations
 
-A per-venture agent run records every tool call as an observation. Briefings cite observation ids in `brief.input_ids`. Retention: `pruneObservations` keeps every observation cited by each venture's latest brief plus all observations of that venture's last 3 runs, and deletes the rest.
+A per-venture agent run records every tool call as an observation. Briefings cite observation ids in `brief.input_ids`. Retention: `pruneObservations` keeps every observation cited by each venture's latest brief plus all observations of that venture's last 3 runs, plus every observation cited by each issue's latest dig, and deletes the rest.
 
 ```sql
 CREATE TABLE agent_run (
   id          TEXT PRIMARY KEY,     -- ULID
   venture_id  TEXT NOT NULL,
-  trigger     TEXT NOT NULL CHECK (trigger IN ('activity','nightly','weekly','manual')),
+  trigger     TEXT NOT NULL CHECK (trigger IN ('activity','nightly','weekly','manual','dig')),
   started_at  TEXT NOT NULL,
   finished_at TEXT,
   status      TEXT NOT NULL CHECK (status IN ('running','ok','failed','partial')),
@@ -179,6 +179,54 @@ CREATE TABLE observation (
   output_hash TEXT NOT NULL,        -- sha256 hex of the full, uncapped output
   created_at  TEXT NOT NULL,
   UNIQUE (run_id, seq)
+);
+```
+
+## Issues
+
+Briefings rewrite `waiting_on_you` every run, so History needs an identity that survives. Facts issues use the key `facts:<key>` as id; agent issues get a ULID from code. These tables are written by code from validated output, like `brief`; they are not ledger. `agent_run.trigger` gains `'dig'` (migration 004 rebuilds `agent_run`, since SQLite cannot alter a CHECK).
+
+```sql
+CREATE TABLE issue (
+  id          TEXT PRIMARY KEY,     -- ULID, or 'facts:<key>' for facts issues
+  venture_id  TEXT NOT NULL,
+  origin      TEXT NOT NULL CHECK (origin IN ('facts','agent')),
+  kind        TEXT NOT NULL,        -- decide|approve|push|reply|risk
+  title       TEXT NOT NULL,        -- latest wording
+  repo        TEXT,                 -- repo folder name when known
+  first_seen  TEXT NOT NULL,
+  last_seen   TEXT NOT NULL,
+  resolved_at TEXT                  -- null while open
+);
+CREATE INDEX idx_issue_venture ON issue(venture_id, resolved_at);
+
+CREATE TABLE issue_sighting (       -- one row per briefing (or facts read) that showed it
+  issue_id    TEXT NOT NULL REFERENCES issue(id),
+  seen_at     TEXT NOT NULL,
+  source      TEXT NOT NULL,        -- 'brief:<agent_run id>' | 'facts'
+  title       TEXT NOT NULL,
+  context     TEXT NOT NULL,
+  sources     TEXT NOT NULL,        -- JSON ValidSource[]
+  PRIMARY KEY (issue_id, seen_at)
+);
+
+CREATE TABLE dig (
+  id          TEXT PRIMARY KEY,     -- ULID
+  issue_id    TEXT NOT NULL REFERENCES issue(id),
+  run_id      TEXT NOT NULL REFERENCES agent_run(id),
+  created_at  TEXT NOT NULL,
+  valid_json  TEXT NOT NULL,        -- validated DigResult
+  report      TEXT NOT NULL
+);
+
+CREATE TABLE handoff (
+  id          TEXT PRIMARY KEY,     -- ULID
+  issue_id    TEXT NOT NULL REFERENCES issue(id),
+  created_at  TEXT NOT NULL,
+  target      TEXT NOT NULL CHECK (target IN ('conduit','terminal','copy')),
+  repo_path   TEXT NOT NULL,
+  worktree    TEXT,                 -- slug passed to claude --worktree; null when not a git repo
+  brief_path  TEXT NOT NULL         -- ~/.orbit/handoffs/<id>.md
 );
 ```
 

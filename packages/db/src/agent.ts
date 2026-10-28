@@ -3,7 +3,7 @@ import { ulid } from "ulid"
 import type { DB } from "./open.ts"
 import { rfc3339 } from "./paths.ts"
 
-export type AgentTrigger = "activity" | "nightly" | "weekly" | "manual"
+export type AgentTrigger = "activity" | "nightly" | "weekly" | "manual" | "dig"
 
 export interface AgentRunRow {
   id: string
