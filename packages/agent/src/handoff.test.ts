@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync, statSync, readFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { IssueRow, SightingRow } from "@orbit/db"
-import { HANDOFF_MAX_BYTES, handoffSlug, renderHandoff, writeHandoff, type HandoffInput } from "./handoff.ts"
+import { HANDOFF_MAX_BYTES, handoffSlug, renderHandoff, shortTitle, writeHandoff, type HandoffInput } from "./handoff.ts"
 
 const issue: IssueRow = {
   id: "01JISSUE000000000000000000",
@@ -142,6 +142,25 @@ describe("writeHandoff", () => {
     expect(readFileSync(path, "utf8")).toBe("hello")
     expect(statSync(path).mode & 0o777).toBe(0o600)
     expect(statSync(join(home, "handoffs")).mode & 0o777).toBe(0o700)
+  })
+
+  it("tightens an existing handoffs folder to 0700", () => {
+    mkdirSync(join(home, "handoffs"), { mode: 0o755 })
+    chmodSync(join(home, "handoffs"), 0o755)
+    writeHandoff("01JABCDEFGHJKMNPQRSTVWXYZ1", "hello")
+    expect(statSync(join(home, "handoffs")).mode & 0o777).toBe(0o700)
+  })
+
+  it("caps the title outside the fence at 200 characters", () => {
+    const long = "Push ".repeat(100)
+    const text = renderHandoff(withSightings(1, "s", { issue: { ...issue, title: long } }), [])
+    const heading = text.split("\n")[0]!
+    expect(heading).toBe(`# Fix: ${shortTitle(long)}`)
+    expect(Array.from(shortTitle(long))).toHaveLength(200)
+    expect(shortTitle(long).endsWith("...")).toBe(true)
+    expect(shortTitle("Short\n title")).toBe("Short title")
+    // A title of emoji is cut on a character boundary.
+    expect(Array.from(shortTitle("\u{1F680}".repeat(300)))).toHaveLength(200)
   })
 
   it("rejects ids that are not ULIDs", () => {

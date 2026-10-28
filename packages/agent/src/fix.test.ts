@@ -352,4 +352,17 @@ describe("startFixFor", () => {
     expect(issueHandoffs(db, id)[0]!.target).toBe("terminal")
     expect(existsSync(issueHandoffs(db, id)[0]!.brief_path)).toBe(true)
   })
+
+  it("names the Conduit session with the title capped at 200 characters", async () => {
+    const id = agentIssue("app", "app", "Decide ".repeat(60))
+    const shimDir = join(dir, "bin")
+    mkdirSync(shimDir, { recursive: true })
+    writeFileSync(join(shimDir, "conduit"), "#!/bin/sh\n# conduit-cli-shim-v2\n")
+    const s = fakeSpawn([{ code: 0 }])
+    await startFixFor(id, {}, { platform: "darwin", pathEnv: shimDir, conduitAppInstalled: true, spawnFn: s.fn, now })
+    const args = s.calls[0]!.args
+    const name = args[args.indexOf("--name") + 1]!
+    expect(name.startsWith("Fix: Decide Decide")).toBe(true)
+    expect(name).toHaveLength("Fix: ".length + 200)
+  })
 })

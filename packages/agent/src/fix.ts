@@ -16,7 +16,7 @@ import {
   saveHandoff,
   type IssueRow,
 } from "@orbit/db"
-import { handoffSlug, renderHandoff, writeHandoff } from "./handoff.ts"
+import { handoffSlug, renderHandoff, shortTitle, writeHandoff } from "./handoff.ts"
 import type { ValidDig } from "./schema.ts"
 
 // Fix: write a hand-off brief and open a Claude Code session that starts from it, in
@@ -309,7 +309,7 @@ export async function startFixFor(
       repoPath: repo,
       cwd,
       slug,
-      name: `Fix: ${issue.title.replace(/\s+/g, " ").trim()}`,
+      name: `Fix: ${shortTitle(issue.title)}`,
       briefPath,
     }
     let plan = planOpen({

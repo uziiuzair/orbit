@@ -38,6 +38,18 @@ function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim()
 }
 
+export const TITLE_MAX_CHARS = 200
+
+/**
+ * The issue title as it appears outside the fence (the brief's heading, the Conduit
+ * session name): one line, at most 200 characters, cut on a character boundary.
+ */
+export function shortTitle(title: string): string {
+  const chars = Array.from(oneLine(title))
+  if (chars.length <= TITLE_MAX_CHARS) return chars.join("")
+  return chars.slice(0, TITLE_MAX_CHARS - 3).join("").trimEnd() + "..."
+}
+
 function ageOf(iso: string, now: Date): string {
   const ms = now.getTime() - Date.parse(iso)
   if (!Number.isFinite(ms) || ms < 0) return "just now"
@@ -84,7 +96,7 @@ function renderWith(input: HandoffInput, keepSightings: SightingRow[], keepParas
 
   const where = input.inPlace ? "in place, in the existing checkout (no new worktree)" : "in a fresh worktree"
   return [
-    `# Fix: ${oneLine(issue.title)}`,
+    `# Fix: ${shortTitle(issue.title)}`,
     "",
     `Venture ${oneLine(venture.name)}, repo ${oneLine(input.repoPath)}, kind ${oneLine(issue.kind)}. This session opens ${where}.`,
     "",
@@ -151,6 +163,7 @@ export function writeHandoff(id: string, text: string): string {
   if (!ULID.test(id)) throw new Error(`invalid hand-off id: ${JSON.stringify(id)}`)
   const dir = join(orbitHome(), "handoffs")
   mkdirSync(dir, { recursive: true, mode: 0o700 })
+  chmodSync(dir, 0o700) // mkdir's mode applies only to a folder it creates
   const path = join(dir, `${id}.md`)
   writeFileSync(path, text, { mode: 0o600 })
   chmodSync(path, 0o600) // an existing file or a umask must not leave it wider
