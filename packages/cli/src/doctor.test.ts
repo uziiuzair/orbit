@@ -22,20 +22,20 @@ afterEach(() => {
 })
 
 describe("rebuildHint", () => {
-  it("names pnpm in a checkout", () => {
+  it("builds the checkout's better-sqlite3", () => {
     writeFileSync(join(base, "pnpm-workspace.yaml"), "packages: []\n")
-    expect(rebuildHint(base)).toBe("pnpm rebuild better-sqlite3")
+    expect(rebuildHint(base)).toBe(`npm run build-release --prefix "${join(base, "node_modules", "better-sqlite3")}"`)
   })
 
-  it("names npm for an install", () => {
+  it("builds the installed package's nested better-sqlite3", () => {
     mkdirSync(join(base, "dist"))
     writeFileSync(join(base, "dist", "cli.js"), "")
     writeFileSync(join(base, "package.json"), JSON.stringify({ name: "@ooozzy/orbit" }))
-    expect(rebuildHint(join(base, "dist"))).toBe(`npm rebuild --prefix "${base}" better-sqlite3`)
+    expect(rebuildHint(join(base, "dist"))).toBe(`npm run build-release --prefix "${join(base, "node_modules", "better-sqlite3")}"`)
   })
 
   it("falls back to npm's global root when Orbit cannot find its own files", () => {
-    expect(rebuildHint(base)).toBe(`npm rebuild --prefix "$(npm root -g)/@ooozzy/orbit" better-sqlite3`)
+    expect(rebuildHint(base)).toBe(`npm run build-release --prefix "$(npm root -g)/@ooozzy/orbit/node_modules/better-sqlite3"`)
   })
 })
 

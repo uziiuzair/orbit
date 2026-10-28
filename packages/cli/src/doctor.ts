@@ -50,21 +50,22 @@ async function claudeChecks(): Promise<Check[]> {
 }
 
 /**
- * How to rebuild the native module: npm built it for an install, pnpm for a checkout.
- * An install rebuilds the package's own nested better-sqlite3 (`npm rebuild -g` does not
- * reach it), so the hint names the package folder: the one Orbit runs from when it can
- * find it, else npm's global root. `from` is where packageRoot starts looking (tests).
+ * How to rebuild the native module from source. better-sqlite3 13 ships prebuilt
+ * binaries and has no install script, so `npm rebuild` and `pnpm rebuild` do nothing;
+ * its own build-release script compiles build/Release/better_sqlite3.node, which it
+ * loads when no prebuilt binary fits. The folder is the package's own nested copy (an
+ * install) or the checkout's, from where Orbit runs; else under npm's global root.
+ * `from` is where packageRoot starts looking (tests).
  */
 export function rebuildHint(from?: string): string {
-  let layout: { root: string; kind: "installed" | "checkout" } | null = null
+  let root: string | null = null
   try {
-    layout = packageRoot(from)
+    root = packageRoot(from).root
   } catch {
-    // keep the npm hint
+    // fall back to the global install
   }
-  if (layout?.kind === "checkout") return "pnpm rebuild better-sqlite3"
-  const dir = layout ? `"${layout.root}"` : `"$(npm root -g)/@ooozzy/orbit"`
-  return `npm rebuild --prefix ${dir} better-sqlite3`
+  const dir = root ? `"${join(root, "node_modules", "better-sqlite3")}"` : `"$(npm root -g)/@ooozzy/orbit/node_modules/better-sqlite3"`
+  return `npm run build-release --prefix ${dir}`
 }
 
 /**
@@ -91,7 +92,8 @@ export async function doctor(): Promise<Check[]> {
         db.close()
         return "native module ok"
       } catch (e) {
-        throw new Error(`${(e as Error).message}; rebuild with: ${rebuildHint()}`)
+        // check() keeps the first line only, so the hint goes on it.
+        throw new Error(`${(e as Error).message.split("\n")[0]}; rebuild with: ${rebuildHint()}`)
       }
     }),
     check("git on PATH", () => execFileSync("git", ["--version"], { encoding: "utf8" }).trim()),

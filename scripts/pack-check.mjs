@@ -11,8 +11,8 @@
 //      refuses anything else, so no model ever runs
 //   4. `orbit --version` is package.json's (baked into the bundle), then `orbit init`,
 //      `orbit add <temp git repo>`, `orbit doctor` (exit 0, no FAIL line, on every OS)
-//   4b. doctor's installed rebuild hint, `npm rebuild --prefix <package> better-sqlite3`,
-//      rebuilds the package's own nested better-sqlite3
+//   4b. with better-sqlite3's prebuilt binaries hidden, doctor fails with a rebuild hint;
+//      running that hint compiles the nested better-sqlite3 and doctor passes again
 //   5. no source-available licence in the installed production tree
 //   6. `orbit brief` fails at the stub, after writing the run's MCP config; the agent-tools
 //      server it names is spawned and must answer an MCP `initialize` (no tsx involved)
@@ -22,7 +22,7 @@
 //   8. with ORBIT_PACK_OUT set, the checked tarball is copied there (the file to publish)
 
 import { execFileSync, spawn } from "node:child_process"
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
@@ -167,17 +167,33 @@ function doctor(orbit) {
   if (failed.length || r.code !== 0) fail(`orbit doctor failed (exit ${r.code})`)
 }
 
-/** Doctor's installed-mode hint must reach the package's own nested better-sqlite3. */
-function rebuildHintWorks(pkg) {
+/**
+ * Doctor's rebuild hint, end to end: hide the nested better-sqlite3's prebuilt binaries,
+ * take the command from doctor's FAIL line, run it, and doctor must pass on the binary it
+ * compiled. The prebuilds go back afterwards so the rest of the check runs as installed.
+ */
+function rebuildHintWorks(orbit, pkg) {
   step("doctor's rebuild hint")
-  const args = ["rebuild", "--prefix", pkg, "better-sqlite3"]
-  console.log(`npm ${args.join(" ")}`)
-  console.log(must("npm", args).trimEnd())
-  const binding = join(pkg, "node_modules", "better-sqlite3", "build", "Release", "better_sqlite3.node")
-  if (!existsSync(binding)) fail(`npm rebuild left no ${binding}`)
-  const Database = createRequire(join(pkg, "package.json"))("better-sqlite3")
-  new Database(":memory:").close()
-  console.log("rebuilt the nested better-sqlite3, and it loads")
+  const native = join(pkg, "node_modules", "better-sqlite3")
+  const prebuilds = join(native, "prebuilds")
+  if (!existsSync(prebuilds)) fail(`no ${prebuilds}; better-sqlite3's layout changed, recheck doctor's rebuild hint`)
+  renameSync(prebuilds, `${prebuilds}.off`)
+  try {
+    const broken = run(orbit, ["doctor"])
+    const line = broken.out.split("\n").find((l) => l.startsWith("FAIL") && l.includes("better-sqlite3"))
+    const hint = line && /rebuild with: (.+)$/.exec(line)?.[1]
+    if (!hint) fail(`doctor without a native binary should fail with a rebuild hint:\n${broken.out}`)
+    console.log(hint)
+    must("sh", ["-c", hint])
+    const binding = join(native, "build", "Release", "better_sqlite3.node")
+    if (!existsSync(binding)) fail(`the rebuild hint left no ${binding}`)
+    const again = run(orbit, ["doctor"])
+    if (again.code !== 0 || again.out.split("\n").some((l) => l.startsWith("FAIL"))) fail(`doctor still fails after the rebuild hint:\n${again.out}`)
+    console.log("the hint compiled better-sqlite3 and doctor passes on it")
+  } finally {
+    rmSync(join(native, "build"), { recursive: true, force: true })
+    renameSync(`${prebuilds}.off`, prebuilds)
+  }
 }
 
 /** The MCP config `orbit brief` wrote before calling claude, in ~/.orbit/out/<date>/. */
@@ -353,7 +369,7 @@ async function main() {
   const venture = /as venture (\S+)/.exec(added)?.[1] ?? fail("orbit add did not name the venture it created")
 
   doctor(orbit)
-  rebuildHintWorks(pkg)
+  rebuildHintWorks(orbit, pkg)
 
   step("licences of the installed production tree")
   console.log(must(process.execPath, [join(root, "scripts", "check-licenses.mjs"), pkg]).trimEnd())
