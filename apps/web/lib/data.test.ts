@@ -204,6 +204,33 @@ describe("waiting items as issues", () => {
     }
   })
 
+  it("readIssue gives no folder's sentence while the founder has to pick a folder", () => {
+    // A second repo, and an agent issue whose repo is unknown: Fix cannot choose.
+    const second = join(home, "web")
+    mkdirSync(second)
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: second, stdio: "ignore" })
+    writeFileSync(join(home, "orbit", "ventures.yml"), `ventures:\n  app:\n    folders: [${join(home, "app")}, ${second}]\n`)
+    const db = open()
+    let id: string
+    try {
+      id = recordIssues(db, {
+        ventureId: "app",
+        now: new Date(),
+        source: "brief:01RUN",
+        facts: null,
+        agent: [{ id: null, origin: "agent", kind: "decide", title: "Pick a name", context: "Two names.", repo: null, sources: [] }],
+      }).agent[0]!
+    } finally {
+      db.close()
+    }
+    const view = readIssue("app", id)!
+    expect(view.fixPlan.repo).toBeNull()
+    expect(view.folders).toHaveLength(2)
+    expect(view.fixPlan.sentence).toBe("")
+    // Each folder still has its own sentence, for when it is picked.
+    expect(Object.keys(view.fixPlan.sentences).sort()).toEqual([join(home, "app"), second].sort())
+  })
+
   it("readIssue still opens the panel when the Fix preview throws, and says so once", () => {
     readVenturePage("app")
     // A config.json that does not parse makes previewFix throw.

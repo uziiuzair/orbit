@@ -93,7 +93,8 @@ describe("guardedRun", () => {
 
 describe("refreshBriefing", () => {
   it("refuses an untracked or unknown venture with a clear message", async () => {
-    await expect(refreshBriefing("c")).rejects.toThrow("C is not tracked; turn it on in Ventures first")
-    await expect(refreshBriefing("nope")).rejects.toThrow("unknown venture nope")
+    // Returned, not thrown, so the words survive a production build.
+    expect(await refreshBriefing("c")).toEqual({ ok: false, code: "error", error: "C is not tracked; turn it on in Ventures first" })
+    expect(await refreshBriefing("nope")).toEqual({ ok: false, code: "error", error: "unknown venture nope" })
   })
 })

@@ -98,10 +98,11 @@ export default function BriefStatus({
     setError(null)
     startTransition(async () => {
       try {
-        await refreshBriefing(id)
-        setStatus("queued")
-      } catch (e) {
-        setError((e as Error).message)
+        const r = await refreshBriefing(id)
+        if (r.ok) setStatus("queued")
+        else setError(r.error)
+      } catch {
+        setError("Orbit did not answer. Check that it is running, then try again.")
       }
     })
   }

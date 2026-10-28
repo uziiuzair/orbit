@@ -496,7 +496,9 @@ export function readIssue(ventureId: string, issueId: string): IssueView | null 
     folders: preview.folders,
     fixPlan: {
       target: preview.target,
-      sentence: preview.failed ?? (shown ? (sentences[shown] ?? "") : ""),
+      // Only for a folder Fix has chosen: while the founder still has to pick, no
+      // folder's sentence stands for the plan (the panel shows each one on pick).
+      sentence: preview.failed ?? (preview.repo ? (sentences[preview.repo] ?? "") : ""),
       hint: preview.hint,
       repo: preview.repo,
       sentences,
