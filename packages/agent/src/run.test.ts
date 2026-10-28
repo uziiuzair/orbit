@@ -11,7 +11,7 @@ import { finishAgentRun, getIssue, issueSightings, observations, open, outDir, r
 import type { AgentRunRequest, AgentRunResult, ToolEvent } from "@orbit/llm"
 import { factsIssueInputs } from "./issues.ts"
 import { encodeClaudeProjectDir } from "./roots.ts"
-import { ALLOWED_TOOLS, DISALLOWED_TOOLS, runBriefing } from "./run.ts"
+import { ALLOWED_TOOLS, DISALLOWED_TOOLS, mcpConfig, runBriefing } from "./run.ts"
 import { systemPrompt, userPrompt } from "./prompt.ts"
 
 // Layout, built fresh in a mkdtemp dir:
@@ -734,5 +734,40 @@ describe("userPrompt open issues", () => {
 
   it("says none when there are no open issues", () => {
     expect(input([])).toContain("Open issues: none.")
+  })
+})
+
+describe("mcpConfig", () => {
+  it("runs the installed bundle's dist/cli.js with plain node when ORBIT_PKG names it", () => {
+    const pkg = realpathSync(mkdtempSync(join(tmpdir(), "orbit-pkg-")))
+    mkdirSync(join(pkg, "dist"))
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@ooozzy/orbit" }))
+    writeFileSync(join(pkg, "dist", "cli.js"), "")
+    const before = process.env.ORBIT_PKG
+    process.env.ORBIT_PKG = pkg
+    try {
+      expect(mcpConfig("run1", "app", "/work/app")).toEqual({
+        mcpServers: {
+          orbit: {
+            command: process.execPath,
+            args: [join(pkg, "dist", "cli.js"), "agent-tools", "--run", "run1", "--venture", "app", "--folder", "/work/app"],
+          },
+        },
+      })
+    } finally {
+      if (before === undefined) delete process.env.ORBIT_PKG
+      else process.env.ORBIT_PKG = before
+      rmSync(pkg, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps the checkout's tsx launch without ORBIT_PKG", () => {
+    expect(process.env.ORBIT_PKG).toBeUndefined()
+    const { command, args } = mcpConfig("run1", "app").mcpServers.orbit
+    expect(command).toBe(process.execPath)
+    expect(args[0]).toBe("--import")
+    expect(args[1]).toMatch(/^file:\/\/.*\/tsx\/dist\/loader\.mjs$/)
+    expect(args[2]).toMatch(/\/packages\/cli\/src\/cli\.ts$/)
+    expect(args.slice(3)).toEqual(["agent-tools", "--run", "run1", "--venture", "app"])
   })
 })

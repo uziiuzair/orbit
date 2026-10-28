@@ -1,5 +1,6 @@
 export * from "./paths.ts"
 export * from "./open.ts"
+export * from "./package-root.ts"
 export * from "./ledger.ts"
 export * from "./orbit.ts"
 export * from "./agent.ts"
