@@ -1,7 +1,7 @@
 import { execFile, execFileSync, spawn } from "node:child_process"
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
-import { delimiter, join, resolve } from "node:path"
+import { delimiter, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { orbitHome } from "@orbit/db/paths"
@@ -35,7 +35,10 @@ export interface Limits {
 }
 
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec"
-const PROFILE = fileURLToPath(new URL("./sandbox.sb", import.meta.url))
+// Not a URL built relative to import.meta.url: inside the Next server bundle webpack
+// makes that an asset import whose URL object node:fs rejects. A bare import.meta.url is
+// inlined as this source file's file:// URL, so the profile next to it is found.
+const PROFILE = join(dirname(fileURLToPath(import.meta.url)), "sandbox.sb")
 const TRUNCATED = "\n[output truncated by Orbit]"
 
 // False when the sandbox wall is missing (not macOS, or sandbox-exec removed): commands
