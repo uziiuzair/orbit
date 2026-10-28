@@ -93,7 +93,7 @@ CREATE TABLE handoff (
   created_at  TEXT NOT NULL,
   target      TEXT NOT NULL CHECK (target IN ('conduit','terminal','copy')),
   repo_path   TEXT NOT NULL,
-  worktree    TEXT,                 -- slug passed to claude --worktree; null when not a git repo
+  worktree    TEXT,                 -- worktree slug (.claude/worktrees/<slug>); null when not a git repo
   brief_path  TEXT NOT NULL         -- ~/.orbit/handoffs/<id>.md
 );
 ```
@@ -149,14 +149,14 @@ Fix writes a hand-off brief and opens a Claude Code session that starts from it.
 
 **Repo:** the issue's `repo` when known, else the venture's only repo, else the Fix panel shows a picker of the venture's folders. A folder that is not a git repo gets no worktree (the session runs in the folder; the panel says so).
 
-**Worktree:** created by Claude Code itself via `claude --worktree <slug>`, which places it at `<repo>/.claude/worktrees/<slug>` with branch `worktree-<slug>`. Slug: `fix-<short title slug>-<6 chars of handoff id>`, chosen by Orbit and passed to Conduit too, so Orbit always knows it.
+**Worktree:** always at `<repo>/.claude/worktrees/<slug>` on a new branch `worktree-<slug>`, based on the repo's current HEAD. Slug: `fix-<short title slug>-<6 chars of handoff id>`, chosen by Orbit, so Orbit always knows it. Conduit creates it through `claude --worktree <slug>`. The Terminal and copy command creates it with `git worktree add` in the founder's shell, at the same path and branch, and then runs plain `claude` inside it. Two things make `claude --worktree` unreliable on real machines: a `WorktreeCreate` hook (from a plugin) can make it fail ("hook succeeded but returned no worktree path"), and it refuses a folder whose trust dialog was never accepted, while plain `claude` shows that dialog itself and continues. So only a Conduit open checks Claude Code's trust first (read from `~/.claude.json`, never written): in an untrusted folder Fix opens plain Claude Code there once, sends no brief, and asks the founder to click Fix again.
 
 **Facts issues run in place (my call).** A fresh worktree would not have the uncommitted files or unpushed commits a facts issue is about, and would itself become a new leftover. So facts issues get no new worktree: `push` and `no-remote` open in the repo's main checkout; `dirty:<worktree>` and `removable:<worktree>` open in that existing worktree's folder. Only agent issues get a fresh worktree. The Fix panel's sentence says which ("Opens Claude Code in presence's main checkout" vs "in a new worktree of presence").
 
 **Where it opens** (decided per click, in this order; overridable in `~/.orbit/config.yaml` as `fix.open: auto|conduit|terminal|copy`):
 
 1. **Conduit**, when the `conduit` command is on PATH and is the v2 shim (see the Conduit section). Orbit runs `conduit <repo> --agent claude --worktree <slug> --name "Fix: <title>" --prompt-file <brief>` (no `--worktree` for facts issues). The shim starts Conduit if it is not running.
-2. **Terminal** (macOS, no Conduit): Orbit opens a Terminal window via `osascript` running `cd <repo> && claude --worktree <slug> "$(cat <brief>)"`. Paths are shell-quoted; the brief's content never passes through AppleScript string interpolation, only its path.
+2. **Terminal** (macOS, no Conduit): Orbit opens a Terminal window via `osascript` running `cd <repo> && git worktree add .claude/worktrees/<slug> -b worktree-<slug> && cd .claude/worktrees/<slug> && claude "$(cat <brief>)" || echo "Orbit: Claude Code could not start the fix session; see the message above."` (facts issues: `cd <folder> && claude "$(cat <brief>)" || echo ...`). The worktree is made with git, not `claude --worktree`, for the reasons under Worktree. Paths are shell-quoted; the brief's content never passes through AppleScript string interpolation, only its path.
 3. **Copy** (neither works, or non-macOS): the panel shows that same command with a copy button.
 
 If Conduit is installed but its command is missing or old (v1), Orbit falls back to Terminal and the Fix panel adds one quiet line: "Install or update Conduit's command line tool in Conduit Settings to open fixes there."

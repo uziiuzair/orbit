@@ -225,7 +225,7 @@ CREATE TABLE handoff (
   created_at  TEXT NOT NULL,
   target      TEXT NOT NULL CHECK (target IN ('conduit','terminal','copy')),
   repo_path   TEXT NOT NULL,
-  worktree    TEXT,                 -- slug passed to claude --worktree; null when not a git repo
+  worktree    TEXT,                 -- worktree slug (.claude/worktrees/<slug>); null when not a git repo
   brief_path  TEXT NOT NULL         -- ~/.orbit/handoffs/<id>.md
 );
 ```
