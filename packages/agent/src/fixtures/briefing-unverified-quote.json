@@ -10,7 +10,7 @@
     ] }
   ],
   "waiting_on_you": [
-    { "title": "Sign the term sheet", "context": "Due Friday.", "kind": "decide", "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "the term sheet is attached" }] }
+    { "title": "Sign the term sheet", "context": "Due Friday.", "kind": "decide", "issue_id": null, "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "the term sheet is attached" }] }
   ],
   "lanes": [],
   "inbox": [],

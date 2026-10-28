@@ -6,7 +6,7 @@ const src = [{ observation_id: "o1", quote: "something real", verified: true }]
 const brief = (over: Partial<ValidBriefing>): ValidBriefing => ({
   headline: { text: "Production moved to Singapore.", hot: "", waiting_count: 1, sources: src },
   paragraph: [],
-  waiting_on_you: [{ title: "Retire the Oregon database", context: "", kind: "decide", sources: src }],
+  waiting_on_you: [{ title: "Retire the Oregon database", context: "", kind: "decide", issue_id: null, sources: src }],
   lanes: [],
   inbox: [],
   left_off: null,

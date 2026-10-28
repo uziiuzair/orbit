@@ -16,6 +16,8 @@ export interface ValidationContext {
   ventureIds: Set<string>
   /** Folders claimed by ventures in ventures.yml. */
   folders: Set<string>
+  /** Ids of the open agent issues the model was shown; anything else it returns is new. */
+  issueIds: Set<string>
 }
 
 export interface ValidationReport {
@@ -129,7 +131,15 @@ function check(b: RawBriefing, ctx: ValidationContext, report: ValidationReport)
   const waiting_on_you = kept(
     b.waiting_on_you.map((w, i) => {
       const sources = verify(`waiting_on_you[${i}]`, w.sources)
-      return sources && { title: tidy(w.title), context: tidy(w.context), kind: w.kind, sources }
+      if (!sources) return null
+      // Code issues issue ids. One the model made up, or a "facts:" id (those belong to
+      // code alone and are never in the list), is not trusted: the item counts as new.
+      let issue_id: string | null = null
+      if (w.issue_id !== null) {
+        if (!w.issue_id.startsWith("facts:") && ctx.issueIds.has(w.issue_id)) issue_id = w.issue_id
+        else report.reasons.push(`waiting_on_you[${i}]: unknown issue_id ${w.issue_id}, treated as new`)
+      }
+      return { title: tidy(w.title), context: tidy(w.context), kind: w.kind, issue_id, sources }
     }),
   )
 

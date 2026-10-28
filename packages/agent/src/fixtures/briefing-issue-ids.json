@@ -1,0 +1,14 @@
+{
+  "headline": { "text": "", "hot": "", "waiting_count": 0, "sources": [] },
+  "paragraph": [],
+  "waiting_on_you": [
+    { "title": "Sign the term sheet", "context": "Due Friday.", "kind": "reply", "issue_id": "01ISSUEKNOWN", "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "send the signed term sheet" }] },
+    { "title": "Retire the old database", "context": "Nobody has touched it.", "kind": "decide", "issue_id": "01INVENTED", "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "send the signed term sheet" }] },
+    { "title": "Push the launch branch", "context": "Two commits are only on this Mac.", "kind": "push", "issue_id": "facts:orbit:push", "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "send the signed term sheet" }] }
+  ],
+  "lanes": [],
+  "inbox": [],
+  "left_off": null,
+  "traffic": null,
+  "grouping_suggestions": []
+}

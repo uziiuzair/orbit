@@ -255,6 +255,7 @@ describe("mergeWaiting", () => {
     title: "Approve the photo cleanup",
     context: "The cleanup ran on rehearsal only.",
     kind: "approve",
+    issue_id: null,
     sources: [src("r1", "Lane M16 complete, not deployed.")],
     ...over,
   })

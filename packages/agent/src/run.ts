@@ -179,7 +179,8 @@ export async function runBriefing(
 
       const result = await runAgent({
         system: systemPrompt({ maxTurns: config.agent.maxTurns }),
-        prompt: userPrompt({ venture, lanes: graph, facts: graph.facts, traffic, emailSince, observationIds: ids }),
+        // Open issues and their ids are filled from the issue table once tracking is wired.
+        prompt: userPrompt({ venture, lanes: graph, facts: graph.facts, traffic, emailSince, openIssues: [], observationIds: ids }),
         schema: briefingJsonSchema,
         cwd: runDir,
         mcpConfigPath,
@@ -212,6 +213,8 @@ export async function runBriefing(
         threadIds: new Set(gmail.flatMap((g) => g.threads)),
         ventureIds: new Set(ventures.map((v) => v.id)),
         folders: new Set(ventures.flatMap((v) => repoFolders(v.folders))),
+        // Filled from the issue table once tracking is wired.
+        issueIds: new Set(),
       })
       const rejected = report.reasons.find((r) => r.startsWith("schema:"))
       if (rejected) return fail(rejected, result)

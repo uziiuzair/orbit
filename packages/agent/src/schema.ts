@@ -28,6 +28,10 @@ export const Briefing = z.strictObject({
       title: z.string(),
       context: z.string(),
       kind: WaitingKind,
+      issue_id: z
+        .string()
+        .nullable()
+        .describe("id of an open issue from the list given to you when this is the same issue; null when new"),
       sources,
     }),
   ),

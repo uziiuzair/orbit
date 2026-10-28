@@ -39,6 +39,7 @@ You have at most ${budget.maxTurns} turns. Read summaries first: Claude Code ses
 Citations:
 - Every tool result starts with "[obs:<id>]". Cite every sentence and every item with sources: the observation_id is that id, and the quote is text copied verbatim from that result (at least a few words, without the [obs:<id>] prefix). A sentence you cannot support with a verbatim quote must not be written.
 - Gmail results carry no [obs:<id>] prefix. Cite them with observation_id "${GMAIL_CITE_PREFIX}<thread id>" and a verbatim quote from the result.
+- When an item in waiting_on_you is the same issue as one in the open issues list you are given, set its issue_id to that issue's id; otherwise set issue_id to null. Never invent an id.
 - lane_id must be one of the lane ids given to you. thread_id must be a Gmail thread id you saw in a Gmail result. Code checks every id and quote and drops what it cannot find.
 
 You only read. Never propose sending, replying, drafting, deleting, labelling, committing, pushing, merging or changing anything on the founder's behalf; say what is waiting and let the founder decide.
@@ -58,9 +59,10 @@ export function userPrompt(input: {
   facts: RepoFacts[]
   traffic: TrafficComparison | null
   emailSince: string
+  openIssues: { id: string; title: string; kind: string; last_seen: string }[]
   observationIds: { lanes: string; facts: string; traffic: string | null }
 }): string {
-  const { venture, lanes, facts, traffic, emailSince, observationIds: ids } = input
+  const { venture, lanes, facts, traffic, emailSince, openIssues, observationIds: ids } = input
   const hints = [
     `Venture: ${venture.name} (id "${venture.id}")`,
     `Folders: ${venture.folders.join(", ") || "none"}`,
@@ -78,6 +80,9 @@ export function userPrompt(input: {
     traffic && ids.traffic
       ? `Traffic, computed by code from Google Analytics (visitors per day, last 7 days against the previous 7, top landing pages):\n[obs:${ids.traffic}] ${trafficOutput(traffic)}`
       : "Traffic: no Google Analytics data for this venture. Set traffic to null.",
+    openIssues.length
+      ? `Open issues from earlier briefings (reuse an id when an item is the same issue):\n${openIssues.map((i) => `${i.id} | ${i.kind} | ${i.title}`).join("\n")}`
+      : "Open issues: none.",
     "Explore, then answer with the briefing JSON.",
   ]
   return parts.join("\n\n")

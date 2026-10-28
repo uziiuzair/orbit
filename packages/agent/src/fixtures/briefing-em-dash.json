@@ -4,7 +4,7 @@
     { "text": "Speed—pages went from about 3 s to 1.2 s – a big win.", "sources": [{ "observation_id": "01JBR00000000000000000GT01", "quote": "pages from about 3 s to 1.2 s" }] }
   ],
   "waiting_on_you": [
-    { "title": "Term sheet — due Friday", "context": "Investor—waiting.", "kind": "reply", "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "send the signed term sheet" }] }
+    { "title": "Term sheet — due Friday", "context": "Investor—waiting.", "kind": "reply", "issue_id": null, "sources": [{ "observation_id": "01JBR00000000000000000ML01", "quote": "send the signed term sheet" }] }
   ],
   "lanes": [
     { "lane_id": "p2-studio", "headline": "p2-studio — faster pages", "story": "Cut load times — merged.", "waiting": "prod cleanup — waits for you", "sources": [{ "observation_id": "01JBR00000000000000000GT01", "quote": "pages from about 3 s to 1.2 s" }] }

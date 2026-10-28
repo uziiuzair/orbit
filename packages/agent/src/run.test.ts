@@ -10,7 +10,7 @@ import { finishAgentRun, observations, open, outDir, saveBrief, startAgentRun, s
 import type { AgentRunRequest, AgentRunResult, ToolEvent } from "@orbit/llm"
 import { encodeClaudeProjectDir } from "./roots.ts"
 import { ALLOWED_TOOLS, DISALLOWED_TOOLS, runBriefing } from "./run.ts"
-import { systemPrompt } from "./prompt.ts"
+import { systemPrompt, userPrompt } from "./prompt.ts"
 
 // Layout, built fresh in a mkdtemp dir:
 //   orbit/                         ORBIT_HOME (ventures.yml, orbit.sqlite, out/)
@@ -296,7 +296,7 @@ describe("runBriefing", () => {
         },
         paragraph: [{ text: "Search went in three days ago.", sources: [{ observation_id: execId, quote: "Add search box to the landing page" }] }],
         waiting_on_you: [
-          { title: "Approve the invoice", context: "Billing asked for it by Friday.", kind: "approve", sources: [{ observation_id: "gmail:thr-123", quote: "Can you approve the invoice by Friday?" }] },
+          { title: "Approve the invoice", context: "Billing asked for it by Friday.", kind: "approve", issue_id: null, sources: [{ observation_id: "gmail:thr-123", quote: "Can you approve the invoice by Friday?" }] },
         ],
         lanes: [{ lane_id: "app:lane-search", headline: "Search box", story: "Started three days ago.", sources: [{ observation_id: lanesId, quote: '"id": "app:lane-search"' }] }],
         inbox: [{ thread_id: "thr-123", why: "An invoice to approve.", sources: [{ observation_id: "gmail:thr-123", quote: "Invoice for App is ready" }] }],
@@ -608,10 +608,35 @@ describe("systemPrompt", () => {
     "plain language with real numbers",
     "Do not use em-dashes",
     "one short sentence, at most 14 words",
+    "set its issue_id to that issue's id",
   ])("says %s", (phrase) => {
     expect(p).toContain(phrase)
   })
   it("uses no em-dashes itself", () => {
     expect(p).not.toMatch(/\u2014/)
+  })
+})
+
+describe("userPrompt open issues", () => {
+  const input = (openIssues: Parameters<typeof userPrompt>[0]["openIssues"]) =>
+    userPrompt({
+      venture: { id: "app", name: "App", folders: [], repos: [], domains: [], aliases: [], url: null } as unknown as Parameters<typeof userPrompt>[0]["venture"],
+      lanes: { lanes: [], facts: [] } as unknown as Parameters<typeof userPrompt>[0]["lanes"],
+      facts: [],
+      traffic: null,
+      emailSince: "2026-10-01",
+      openIssues,
+      observationIds: { lanes: "L1", facts: "F1", traffic: null },
+    })
+
+  it("lists open issues one per line", () => {
+    const text = input([{ id: "01A", kind: "decide", title: "Retire Oregon", last_seen: "2026-10-27" }])
+    expect(text).toContain("Open issues from earlier briefings (reuse an id when an item is the same issue):")
+    expect(text).toContain("01A | decide | Retire Oregon")
+    expect(text).not.toContain("Open issues: none.")
+  })
+
+  it("says none when there are no open issues", () => {
+    expect(input([])).toContain("Open issues: none.")
   })
 })
