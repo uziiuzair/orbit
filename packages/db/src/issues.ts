@@ -167,12 +167,18 @@ export function issueDigs(db: DB, id: string): DigRow[] {
   return db.prepare("SELECT * FROM dig WHERE issue_id = ? ORDER BY created_at DESC, id DESC").all(id) as DigRow[]
 }
 
-export function saveHandoff(db: DB, row: Omit<HandoffRow, "id">): string {
-  const id = ulid()
+/** `row.id` lets the caller name the brief file and worktree slug before the row exists. */
+export function saveHandoff(db: DB, row: Omit<HandoffRow, "id"> & { id?: string }): string {
+  const id = row.id ?? ulid()
   db.prepare(
     "INSERT INTO handoff (id, issue_id, created_at, target, repo_path, worktree, brief_path) VALUES (?, ?, ?, ?, ?, ?, ?)"
   ).run(id, row.issue_id, row.created_at, row.target, row.repo_path, row.worktree, row.brief_path)
   return id
+}
+
+/** A fresh ULID, for a row id chosen before the row is written. */
+export function newRowId(): string {
+  return ulid()
 }
 
 export function issueHandoffs(db: DB, id: string): HandoffRow[] {

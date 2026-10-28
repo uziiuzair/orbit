@@ -93,8 +93,11 @@ When the daemon is up, `run` and `status` go through `POST /api/run` and `GET /a
   "ooozzyRoot": "~/ooozzy",
   "hooks": { "claudeCode": true, "codex": false, "cursor": false },
   "privacy": { "sendBodies": false, "maxSnippetChars": 200 },
-  "agent": { "maxTurns": 40, "timeoutMs": 600000, "maxBudgetUsd": null }
+  "agent": { "maxTurns": 40, "timeoutMs": 600000, "maxBudgetUsd": null },
+  "fix": { "open": "auto" }
 }
 ```
+
+`fix.open` picks where a Fix session opens: `auto` (Conduit when its v2 command line tool is on PATH, else Terminal on macOS, else a command to copy), `conduit`, `terminal` or `copy`.
 
 Secrets are never in `config.json`.

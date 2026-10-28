@@ -33,6 +33,10 @@ export const Config = z.object({
       maxBudgetUsd: z.number().positive().nullable().default(null),
     })
     .default({ maxTurns: 40, timeoutMs: 600_000, maxBudgetUsd: null }),
+  // Where Fix opens its Claude Code session: auto tries Conduit, then Terminal, then a command to copy.
+  fix: z
+    .object({ open: z.enum(["auto", "conduit", "terminal", "copy"]).default("auto") })
+    .default({ open: "auto" }),
 })
 
 export type Config = z.infer<typeof Config>
