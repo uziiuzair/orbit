@@ -2,20 +2,23 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { rebuildHint } from "./doctor.ts"
+import { rebuildHint, sandboxCheck } from "./doctor.ts"
 
 let base: string
-const saved = process.env.ORBIT_PKG
+const saved = { ORBIT_PKG: process.env.ORBIT_PKG, ORBIT_REPO: process.env.ORBIT_REPO }
 
 beforeEach(() => {
   base = realpathSync(mkdtempSync(join(tmpdir(), "orbit-doctor-")))
   delete process.env.ORBIT_PKG
+  delete process.env.ORBIT_REPO
 })
 
 afterEach(() => {
   rmSync(base, { recursive: true, force: true })
-  if (saved === undefined) delete process.env.ORBIT_PKG
-  else process.env.ORBIT_PKG = saved
+  for (const [k, v] of Object.entries(saved)) {
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
+  }
 })
 
 describe("rebuildHint", () => {
@@ -28,6 +31,28 @@ describe("rebuildHint", () => {
     mkdirSync(join(base, "dist"))
     writeFileSync(join(base, "dist", "cli.js"), "")
     writeFileSync(join(base, "package.json"), JSON.stringify({ name: "@ooozzy/orbit" }))
-    expect(rebuildHint(join(base, "dist"))).toBe("npm rebuild -g better-sqlite3")
+    expect(rebuildHint(join(base, "dist"))).toBe(`npm rebuild --prefix "${base}" better-sqlite3`)
+  })
+
+  it("falls back to npm's global root when Orbit cannot find its own files", () => {
+    expect(rebuildHint(base)).toBe(`npm rebuild --prefix "$(npm root -g)/@ooozzy/orbit" better-sqlite3`)
+  })
+})
+
+describe("sandboxCheck", () => {
+  it("passes off macOS, where the command policy alone is expected", () => {
+    const c = sandboxCheck("linux", false)
+    expect(c.ok).toBe(true)
+    expect(c.detail).toBe("not on macOS; agent commands run behind the command policy only")
+  })
+
+  it("fails on macOS when sandbox-exec is missing", () => {
+    const c = sandboxCheck("darwin", false)
+    expect(c.ok).toBe(false)
+    expect(c.detail).toMatch(/missing \/usr\/bin\/sandbox-exec/)
+  })
+
+  it("passes on macOS with sandbox-exec", () => {
+    expect(sandboxCheck("darwin", true)).toEqual({ name: "sandbox-exec", ok: true, detail: "available" })
   })
 })

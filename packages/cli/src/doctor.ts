@@ -51,17 +51,31 @@ async function claudeChecks(): Promise<Check[]> {
 
 /**
  * How to rebuild the native module: npm built it for an install, pnpm for a checkout.
- * Orbit failing to find its own files means it is not a checkout either. `from` is
- * where packageRoot starts looking (tests).
+ * An install rebuilds the package's own nested better-sqlite3 (`npm rebuild -g` does not
+ * reach it), so the hint names the package folder: the one Orbit runs from when it can
+ * find it, else npm's global root. `from` is where packageRoot starts looking (tests).
  */
 export function rebuildHint(from?: string): string {
-  let kind: "installed" | "checkout" = "installed"
+  let layout: { root: string; kind: "installed" | "checkout" } | null = null
   try {
-    kind = packageRoot(from).kind
+    layout = packageRoot(from)
   } catch {
     // keep the npm hint
   }
-  return kind === "installed" ? "npm rebuild -g better-sqlite3" : "pnpm rebuild better-sqlite3"
+  if (layout?.kind === "checkout") return "pnpm rebuild better-sqlite3"
+  const dir = layout ? `"${layout.root}"` : `"$(npm root -g)/@ooozzy/orbit"`
+  return `npm rebuild --prefix ${dir} better-sqlite3`
+}
+
+/**
+ * The OS sandbox around agent commands is macOS only. Elsewhere its absence is expected,
+ * so only a Mac without /usr/bin/sandbox-exec fails.
+ */
+export function sandboxCheck(platform: NodeJS.Platform = process.platform, available: boolean = sandboxed): Check {
+  const name = "sandbox-exec"
+  if (platform !== "darwin") return { name, ok: true, detail: "not on macOS; agent commands run behind the command policy only" }
+  if (!available) return { name, ok: false, detail: "missing /usr/bin/sandbox-exec; agent commands run without the OS sandbox" }
+  return { name, ok: true, detail: "available" }
 }
 
 export async function doctor(): Promise<Check[]> {
@@ -107,10 +121,7 @@ export async function doctor(): Promise<Check[]> {
     }),
     ...(await claudeChecks()),
     // Without it the agent's exec tool still runs, but only behind the command policy.
-    check("sandbox-exec", () => {
-      if (!sandboxed) throw new Error("not available; agent commands run without the OS sandbox")
-      return "available"
-    }),
+    sandboxCheck(),
     // Not an error: GA is optional, and the venture page hides traffic without it.
     check("google analytics", () => (loadToken() ? "token present" : "not connected (orbit connect ga)")),
   ]
