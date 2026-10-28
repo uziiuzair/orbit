@@ -85,14 +85,18 @@ describe("resolveFolder", () => {
 
   it("turns ~/x/, a spaced path and a symlink into one absolute realpath", () => {
     const real = realpathSync(homedir())
-    mkdirSync(join(real, "My Project"), { recursive: true })
-    symlinkSync(join(real, "My Project"), join(base, "link"))
     const want = join(real, "My Project")
-    expect(resolveFolder("~/My Project/")).toBe(want)
-    expect(resolveFolder(join(real, "My Project"))).toBe(want)
-    expect(resolveFolder(join(base, "link") + "/")).toBe(want)
-    expect(resolveFolder("My Project", real)).toBe(want)
-    rmSync(join(real, "My Project"), { recursive: true })
+    mkdirSync(want, { recursive: true })
+    try {
+      symlinkSync(want, join(base, "link"))
+      expect(resolveFolder("~/My Project/")).toBe(want)
+      expect(resolveFolder(want)).toBe(want)
+      expect(resolveFolder(join(base, "link") + "/")).toBe(want)
+      expect(resolveFolder("My Project", real)).toBe(want)
+    } finally {
+      // The folder is in the shared temp HOME, not under base: a failed assertion must not leave it for the next test.
+      rmSync(want, { recursive: true, force: true })
+    }
   })
 
   it("sees a folder claimed through a symlinked entry as already claimed", () => {
