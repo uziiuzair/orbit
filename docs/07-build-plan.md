@@ -7,8 +7,9 @@ The order is deliberate: the ledger must be true before anything narrates it. No
 - pnpm monorepo, TypeScript strict, ESM, `apps/web` (Next 15 standalone), `packages/*` as listed in 06.
 - `packages/db`: migrations runner, DDL from 02, `open()` with WAL + foreign keys, typed query helpers.
 - `packages/cli`: `init`, `doctor`, `start --foreground`, `run` wiring (stages can be no-ops).
-- `orbit init` scaffolds `~/.orbit/` and `ventures.yml` from `~/ooozzy/*` folder names.
-- CI: typecheck, vitest on db and validator, `npm pack` dry run asserting the standalone bundle.
+- `orbit init` scaffolds `~/.orbit/` and an empty `ventures.yml` (or one from a `--root` folder); `orbit add <folder>` adds projects from anywhere.
+- CI: typecheck, vitest on db and validator, and a `pack` job that installs the tarball clean and runs it.
+- Distribution (done, 2026-10-28): the tarball is built by `pnpm build:dist`, checked by `pnpm pack:check` and installs globally into a clean temp prefix with `orbit doctor` passing. `pnpm pack:check` passed on macOS on 2026-10-28; the Ubuntu leg of the CI job is configured but has not run yet. Not yet published to npm.
 
 ## Phase 1: ledger and numbers (first weekend)
 
@@ -39,13 +40,13 @@ Daemon: launchd install, nightly `collect -> attribute -> snapshot`. Done when "
 - OTEL sink for live agent cost (`claude_code.cost.usage` with a `venture` resource attribute).
 - Local model mode (Ollama) for collect/classify after measuring on real prompts; pin low thinking.
 - Graphiti for cross-venture people and company facts, `group_id = venture_id`, each fact traceable to `event_id`. Needs Neo4j or FalkorDB; not before the ledger is stable.
-- Publish `@ooozzy/orbit` to npm; `npx @ooozzy/orbit init` as the zero-install path.
+- Publish `@ooozzy/orbit` to npm (packaging is ready, the owner runs `npm publish --access public`); `npx @ooozzy/orbit init` as the zero-install path.
 
 ## Definition of done per phase
 
 | Phase | Test |
 |---|---|
-| 0 | `npm pack` installs globally on a clean machine and `orbit doctor` passes |
+| 0 | `npm pack` installs globally on a clean machine and `orbit doctor` passes. Met on macOS (`pnpm pack:check` passed); Ubuntu CI not yet run; not yet published |
 | 1 | Nightly run produces snapshots and events for every active venture; UI answers last-week questions; zero model calls in logs |
 | 2 | Brief for every venture every morning; validator report shows rejected ids = 0 on a clean day and > 0 on a seeded bad day (test fixture); tiers render |
 | 3 | A corrected attribution appears as a Gmail label / calendar property / commit trailer and is re-attributed at 1.0 next run |

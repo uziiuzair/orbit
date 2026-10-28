@@ -5,14 +5,35 @@
 ```
 @ooozzy/orbit
   bin: { "orbit": "dist/cli.js" }
-  files: dist/, .next/standalone/, .next/static/, public/, migrations/   (hooks/ is future work)
+  files: dist/, README.md, LICENSE
   engines: node >= 22
+  dependencies: better-sqlite3 (the only runtime dependency)
 ```
 
-- Monorepo (pnpm workspaces) during development: `apps/web` (Next.js), `packages/{cli,daemon,db,llm,collectors,attribute,brief,mcp,hooks}`. Published as one package by a build step that copies the Next standalone output and the compiled packages into `dist/`.
+What `npm pack` ships, as assembled by `scripts/build-dist.mjs` (also run by `prepack`):
+
+```
+dist/cli.js         the CLI, one esbuild ESM bundle on plain node; better-sqlite3 stays external
+dist/migrations/    packages/db/migrations
+dist/sandbox.sb     the macOS sandbox profile for briefing runs
+dist/web/           the Next standalone server: server.js, .next/, .next/static, public/,
+                    and a flat node_modules with no symlinks
+dist/BUILD_INFO.json  version, git sha, build date
+```
+
+- Monorepo (pnpm workspaces) during development: `apps/web` (Next.js), `packages/{cli,daemon,db,llm,collectors,attribute,brief,mcp,hooks}`. Published as one package. `hooks/` is future work and ships nothing.
+- No native binary ships. One tarball serves every platform: `better-sqlite3` is a normal dependency that npm builds or fetches for the user's machine, and the standalone server resolves it from the package's own `node_modules`. `sharp`, its `@img/*` binaries and `typescript` are pruned from `dist/web` (image optimisation is off in `next.config.ts`).
+- Finding its own files: `packageRoot()` and `assetPath()` in `packages/db/src/package-root.ts` locate `migrations`, `sandbox.sb` and `web` for both an installed package and a checkout, and are the only place that knows the layout. They never use `import.meta.url`, which inside the Next bundle points into `.next/server/chunks`. The daemon passes `ORBIT_PKG` to its web child.
 - `orbit doctor` also reports the `claude` CLI and its login (`claude auth status`, no model call), whether `sandbox-exec` is available, and whether a GA token exists ("not connected" is not an error).
-- `better-sqlite3` ships prebuilt binaries for macOS arm64/x64 and Linux; `orbit doctor` verifies the native module loads and prints the rebuild command if not.
-- Next.js standalone needs `.next/static` and `public` beside `server.js`; the build script asserts both exist before `npm publish`.
+- `orbit doctor` verifies that `better-sqlite3` loads; if not, it prints the rebuild command (`npm rebuild -g better-sqlite3` for an install).
+
+### Release checks
+
+`pnpm build:dist && pnpm pack:check`. The check packs the tarball, asserts its file list against an allowlist (no env or secrets files, no `.superpowers/` or `.claude/`, no tests or fixtures), installs it with `npm i -g` into a temp prefix with a temp HOME, then runs `orbit init`, `orbit add`, `orbit doctor`, a licence check on the installed production tree, the agent-tools server over MCP, and `orbit start --foreground` with page requests that open the database. A stub `claude` stands in for the real one, so no model runs. CI runs it as the `pack` job on macOS and Ubuntu (off macOS, only doctor's `sandbox-exec` line may fail).
+
+### Publishing
+
+`npm publish --access public`, run by the owner of the `@ooozzy` scope after the checks above pass. Agents and CI never publish.
 
 ## CLI (`packages/cli`, built on `commander`)
 
