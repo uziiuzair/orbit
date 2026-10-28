@@ -24,6 +24,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter @orbit/web typecheck",
     "test": "vitest run",
     "build:dist": "node scripts/build-dist.mjs",
+    "pack:check": "node scripts/pack-check.mjs",
     "prepack": "node scripts/build-dist.mjs"
   },
   "dependencies": {

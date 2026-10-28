@@ -21,3 +21,22 @@ jobs:
       - run: pnpm build
       # D10: no source-available licences anywhere in the production tree.
       - run: pnpm -r licenses list --prod --json | node scripts/check-licenses.mjs
+
+  # docs/06: the tarball installs clean and runs. The proxy sandbox is macOS only, so on
+  # ubuntu the pack check lets doctor's sandbox-exec line fail and nothing else.
+  pack:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:dist
+      - run: node scripts/pack-check.mjs
