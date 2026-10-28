@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { rebuildHint, sandboxCheck } from "./doctor.ts"
+import { rebuildHint, sandboxCheck, serviceCheck } from "./doctor.ts"
 
 let base: string
 const saved = { ORBIT_PKG: process.env.ORBIT_PKG, ORBIT_REPO: process.env.ORBIT_REPO }
@@ -54,5 +54,29 @@ describe("sandboxCheck", () => {
 
   it("passes on macOS with sandbox-exec", () => {
     expect(sandboxCheck("darwin", true)).toEqual({ name: "sandbox-exec", ok: true, detail: "available" })
+  })
+})
+
+describe("serviceCheck", () => {
+  const running = () => "\tstate = running\n\tpid = 99\n"
+  const notLoaded = () => {
+    throw new Error("Could not find service")
+  }
+
+  it("passes when the service runs, and when it is not installed", () => {
+    expect(serviceCheck("launchd", running, base)).toEqual({ name: "background service", ok: true, detail: "running (pid 99)" })
+    expect(serviceCheck("launchd", notLoaded, base)).toEqual({ name: "background service", ok: true, detail: "not installed (orbit start)" })
+  })
+
+  it("fails when installed but not running, pointing at the error log", () => {
+    mkdirSync(join(base, "Library", "LaunchAgents"), { recursive: true })
+    writeFileSync(join(base, "Library", "LaunchAgents", "fyi.ooozzy.orbit.plist"), "x")
+    const c = serviceCheck("launchd", notLoaded, base)
+    expect(c.ok).toBe(false)
+    expect(c.detail).toMatch(/^installed but not running; see .*service\.err\.log$/)
+  })
+
+  it("passes where there is no service manager", () => {
+    expect(serviceCheck(null).ok).toBe(true)
   })
 })

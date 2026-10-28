@@ -9,7 +9,7 @@
 | DB | SQLite via `better-sqlite3`, WAL mode | Single file, synchronous, fast for one user; `node:sqlite` is still experimental in Node 22 so not default (revisit in Node 24) |
 | Migrations | Plain SQL files in `packages/db/migrations/NNN_*.sql`, applied by version table | No ORM in the hot path; DDL is the spec |
 | Scheduler | `croner` inside the daemon | No second process, no launchd calendar entry to drift from config |
-| Process | `orbit start` installs a launchd LaunchAgent (macOS) or systemd user unit (Linux) that runs `orbit daemon` with KeepAlive | Survives terminal close and reboot; `orbit start --foreground` for dev |
+| Process | `orbit start` installs a launchd LaunchAgent (macOS) or systemd user unit (Linux) that runs `orbit serve` with KeepAlive | Survives terminal close and reboot; `orbit start --foreground` for dev |
 | Logging | `pino` to `~/.orbit/out/<date>/orbit.log` plus stdout in foreground | Rotated by date folder, grep-able |
 | Validation | `zod` for config, collector payloads and model output | Same schema object feeds structured-output requests and the validator |
 | MCP | `@modelcontextprotocol/sdk` for the Orbit MCP server and for client calls to provider-registered servers | One SDK both directions |
@@ -21,7 +21,7 @@ Nothing in the stack is source-available. `better-sqlite3` is MIT, `croner` MIT,
 ```
 orbit (CLI)  ── one-shot commands; talks to the daemon over http://127.0.0.1:7331 when it is up,
                 otherwise opens the DB directly for read-only commands
-orbit daemon ── long-lived: Next.js server + croner scheduler + collector runner + MCP client pool
+orbit serve  ── long-lived: Next.js server + croner scheduler + collector runner + MCP client pool
 orbit mcp    ── stdio MCP server spawned by Claude Code / Codex; opens the DB read-only
 agent run    ── per venture, on a trigger only (D15): the Next server's BriefingQueue spawns a headless
                 `claude -p` whose only tools are `orbit agent-tools` (exec, read_file behind the

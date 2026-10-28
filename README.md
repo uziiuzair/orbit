@@ -25,11 +25,11 @@ npm i -g @ooozzy/orbit     # package is scoped; the binary is plain `orbit`
 orbit init                 # creates ~/.orbit; needs no projects folder
 orbit add ~/code/my-app    # add a project from any folder (repeat per project)
 orbit doctor               # checks node, git, claude and its login, the sandbox, the database
-orbit start --foreground   # web server + nightly schedule, in this terminal
-open http://127.0.0.1:7331
+orbit start                # runs in the background, now and at every login
+orbit open                 # http://127.0.0.1:7331
 ```
 
-`orbit init --root <dir>` is optional: it saves `projectsRoot` and scaffolds `ventures.yml` from the git repos in that folder. `orbit add <folder> [--venture <id>] [--name <name>]` takes any absolute or `~` path, stores its real path once, and warns (but still adds it) when the folder has no `.git`. Running in the background as a service is not built yet, so `orbit start` without `--foreground` says so.
+`orbit init --root <dir>` is optional: it saves `projectsRoot` and scaffolds `ventures.yml` from the git repos in that folder. `orbit add <folder> [--venture <id>] [--name <name>]` takes any absolute or `~` path, stores its real path once, and warns (but still adds it) when the folder has no `.git`. `orbit start` installs a launchd agent (macOS) or a systemd user unit (Linux) that keeps Orbit running with no terminal open and starts it again at login; `orbit stop` removes it. `orbit start --foreground` runs it in the terminal instead.
 
 `orbit` and `orbit-cli` are taken on npm (checked 2026-10-27). `@ooozzy/orbit` is free. The `bin` entry is still named `orbit`.
 
@@ -39,10 +39,13 @@ open http://127.0.0.1:7331
 |---|---|
 | `orbit init [--root <dir>] [--vault <dir>]` | Create `~/.orbit/` and the DDL; with `--root`, scaffold `ventures.yml` from that folder's repos |
 | `orbit add <folder> [--venture <id>] [--name <name>]` | Add a project from any folder, as a new venture or to one you have (`--venture`) |
-| `orbit doctor` | Check node, better-sqlite3, git, `~/.orbit`, config, ventures, secrets permissions, database integrity, the claude CLI and its login, the sandbox, Google Analytics |
-| `orbit start --foreground` | Run the daemon (web server and nightly schedule) in this terminal. Without `--foreground` it says the background service is not built yet |
-| `orbit daemon` | The daemon process itself, for a service manager to launch |
-| `orbit open` | Open the cockpit in the browser |
+| `orbit doctor` | Check node, better-sqlite3, git, `~/.orbit`, config, ventures, secrets permissions, database integrity, the claude CLI and its login, the sandbox, the background service, Google Analytics |
+| `orbit start [--foreground]` | Run Orbit (web server and nightly schedule) in the background, now and at every login. With `--foreground`, in this terminal |
+| `orbit stop` | Stop the background service and keep it from starting at login |
+| `orbit restart` | Restart the background service, picking up a new Node or Orbit install |
+| `orbit status` | Whether the service runs and the web server answers |
+| `orbit daemon [start\|stop\|restart\|status]` | The same four commands; plain `orbit daemon` starts |
+| `orbit open` | Open the cockpit in the browser; says so when Orbit is not running |
 | `orbit run <collect\|attribute\|snapshot\|select\|narrate\|validate\|render\|all> [--date YYYY-MM-DD]` | Run a pipeline stage now, in the foreground |
 | `orbit connect ga` | Sign in to Google Analytics (read-only) for the traffic block |
 | `orbit brief <venture>` | Run a venture's briefing now and print the validation report (spends model usage) |
@@ -73,7 +76,7 @@ pnpm orbit start --foreground   # daemon: web server + nightly croner schedule
 pnpm test && pnpm typecheck
 ```
 
-Built so far: phase 0 scaffold (db + DDL, `init`, `doctor`, `run`, `start --foreground`), the `git` collector, the deterministic rungs of the attribution ladder, the orbit dashboard, the Ventures roster, the venture page (briefing, lane map, traffic, inbox), the briefing agent behind the command proxy with its sandbox, Gmail reads through the Claude Code connector, and the Google Analytics collector. Not yet: launchd install, other collectors, the cross-venture daily brief and timeline narration, the Orbit MCP server, hooks.
+Built so far: phase 0 scaffold (db + DDL, `init`, `doctor`, `run`, `start --foreground`), the `git` collector, the deterministic rungs of the attribution ladder, the orbit dashboard, the Ventures roster, the venture page (briefing, lane map, traffic, inbox), the briefing agent behind the command proxy with its sandbox, Gmail reads through the Claude Code connector, and the Google Analytics collector, and the background service (launchd, systemd). Not yet: other collectors, the cross-venture daily brief and timeline narration, the Orbit MCP server, hooks.
 
 ## Releasing
 

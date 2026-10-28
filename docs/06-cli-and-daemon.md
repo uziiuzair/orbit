@@ -50,6 +50,8 @@ Run by the owner of the `@ooozzy` scope. Agents and CI never publish. Publish th
 orbit init [--root <path>] [--vault <path>]   # --hooks and --gate <venture> are future work, not in this release
 orbit add <folder> [--venture <id>] [--name <name>]
 orbit start [--foreground] | stop | restart | status
+orbit daemon [start|stop|restart|status]   # the same; plain `orbit daemon` starts
+orbit serve           # hidden; what the service runs: web server and schedule, attached to nothing
 orbit run <collect|attribute|snapshot|select|narrate|validate|render|all> [--date YYYY-MM-DD] [--venture <id>]
 orbit provider use <claude-cli|codex-cli|anthropic|openai> [--model <m>] [--task <brief|narrate|classify|collect>]
 orbit provider doctor
@@ -61,7 +63,7 @@ orbit brief <venture>  # one briefing run now (trigger "manual"); prints status,
 orbit agent-tools --run <id> --venture <id>   # hidden; the agent run's only MCP server (exec, read_file), spawned by the runner
 orbit mcp
 orbit doctor
-orbit open            # opens http://127.0.0.1:7331
+orbit open            # opens http://127.0.0.1:7331, or says Orbit is not running
 orbit logs [--date]   # tails out/<date>/orbit.log
 ```
 
@@ -90,27 +92,31 @@ When the daemon is up, `run` and `status` go through `POST /api/run` and `GET /a
 
 ## Process management
 
+`orbit start` installs the service and waits up to a minute for the web server to answer, printing the end of the error log if it never does. It refuses when something else already answers on the port (a foreground run or a dev server), and when the service already runs it says so; `orbit restart` reinstalls it. Install writes the file with the absolute node and CLI paths of the process that ran `orbit start` (nvm and volta paths are not on a service manager's PATH), plus that shell's `PATH` (so git, `claude` and `conduit` resolve) and `ORBIT_HOME` when set. The job runs `orbit serve` with the package root as its working directory, logging to `~/.orbit/out/service.out.log` and `service.err.log`. `orbit stop` stops the job and deletes the file: a plist left in LaunchAgents would start Orbit again at the next login. The daemon exits when its web server dies, so the service manager restarts the whole process. Code: `packages/daemon/src/service.ts`; tests run against a fake `launchctl`/`systemctl`, and test runs put refusing stubs of both on PATH.
+
 ### macOS (launchd)
 
 `~/Library/LaunchAgents/fyi.ooozzy.orbit.plist`:
 
 ```xml
 <key>Label</key><string>fyi.ooozzy.orbit</string>
-<key>ProgramArguments</key><array><string>/path/to/node</string><string>/path/to/orbit/dist/cli.js</string><string>daemon</string></array>
+<key>ProgramArguments</key><array><string>/path/to/node</string><string>/path/to/orbit/dist/cli.js</string><string>serve</string></array>
+<key>WorkingDirectory</key><string>/path/to/orbit</string>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>(the installing shell's PATH)</string></dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><true/>
-<key>StandardOutPath</key><string>~/.orbit/out/launchd.out.log</string>
-<key>StandardErrorPath</key><string>~/.orbit/out/launchd.err.log</string>
-<key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
+<key>StandardOutPath</key><string>~/.orbit/out/service.out.log</string>
+<key>StandardErrorPath</key><string>~/.orbit/out/service.err.log</string>
 ```
 
-- `orbit start` resolves the absolute node and script paths at install time (nvm/volta paths are not on launchd's PATH), writes the plist, runs `launchctl bootstrap gui/$(id -u) <plist>`.
-- `orbit stop` runs `launchctl bootout gui/$(id -u)/fyi.ooozzy.orbit`.
-- Sleep: a 05:00 job does not fire if the Mac is asleep. `orbit doctor` prints a `sudo pmset repeat wakeorpoweron MTWRFSU 04:55:00` suggestion; Orbit does not run it. Unverified whether croner inside a launchd KeepAlive process catches up after wake; the daemon therefore checks on wake (`powerMonitor` is Electron-only, so it polls `last_run_at` every 5 minutes and runs a missed daily job once if more than 20h have passed).
+- Start: `launchctl bootout` of any old job (waiting until it is gone), write the plist, `launchctl bootstrap gui/$(id -u) <plist>`.
+- Stop: `launchctl bootout gui/$(id -u)/fyi.ooozzy.orbit`, then delete the plist.
+- Status: `launchctl print gui/$(id -u)/fyi.ooozzy.orbit` (state and pid).
+- Sleep: a 05:00 job does not fire if the Mac is asleep. Unverified whether croner inside a launchd KeepAlive process catches up after wake; the daemon therefore polls `last_run_at` every 5 minutes and runs a missed daily job once if more than 20h have passed.
 
 ### Linux (systemd user unit)
 
-`~/.config/systemd/user/orbit.service` with `Restart=always`, `WantedBy=default.target`; `loginctl enable-linger` noted in `doctor`.
+`~/.config/systemd/user/orbit.service` with `ExecStart=<node> <cli.js> serve`, `Restart=always`, `WantedBy=default.target`. Start: write it, `systemctl --user daemon-reload`, `enable`, `restart`. Stop: `disable --now`, delete, reload. Without `loginctl enable-linger` a user unit stops at logout. Untested on a real Linux machine.
 
 ### Dev
 

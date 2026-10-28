@@ -10,9 +10,9 @@ import { runAll, runStage } from "./pipeline.ts"
 const MISSED_AFTER_MS = 20 * 3_600_000
 
 /**
- * `orbit daemon`: the Next.js server plus the croner scheduler, in one
- * process (D3). Nothing thinks between runs (D4). The launchd installer
- * (`orbit start` without --foreground) is not built yet.
+ * `orbit serve`: the Next.js server plus the croner scheduler, in one
+ * process (D3). Nothing thinks between runs (D4). The background service
+ * (service.ts) runs this; `orbit start --foreground` runs it in the terminal.
  */
 export function startDaemon({ foreground }: { foreground: boolean }): void {
   const config = loadConfig()
@@ -20,7 +20,13 @@ export function startDaemon({ foreground }: { foreground: boolean }): void {
   const db = open()
   const plog = (msg: string, extra?: Record<string, unknown>) => log.info(extra ?? {}, msg)
 
-  const web = startWeb(config.port, foreground)
+  const web = startWeb(config.port)
+  // The web server is the point of the process: if it dies, exit so launchd or
+  // systemd starts the whole daemon again instead of leaving a scheduler alone.
+  web.on("exit", (code, signal) => {
+    log.error({ code, signal }, "web server exited")
+    process.exit(1)
+  })
   log.info({ port: config.port }, `orbit listening on http://127.0.0.1:${config.port}`)
 
   const failed = (what: string) => (e: unknown) => log.error({ err: (e as Error).message }, `${what} failed`)
@@ -69,11 +75,12 @@ export function startDaemon({ foreground }: { foreground: boolean }): void {
  * publish step copies them, docs/06), `next start` over a plain build, `next dev`
  * otherwise.
  */
-function startWeb(port: number, foreground: boolean): ChildProcess {
+function startWeb(port: number): ChildProcess {
   const { root, kind } = packageRoot()
   const web = assetPath("web")
   const env = { ...process.env, PORT: String(port), HOSTNAME: "127.0.0.1" }
-  const stdio = foreground ? "inherit" : "ignore"
+  // Inherited: in the foreground that is the terminal, under the service its log files.
+  const stdio = "inherit"
   if (kind === "installed") {
     return spawn(process.execPath, [join(web, "server.js")], { env: { ...env, ORBIT_PKG: root }, stdio })
   }
