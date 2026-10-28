@@ -2,11 +2,13 @@
 
 import { revalidatePath } from "next/cache"
 import {
+  addFolder,
   addVenture,
   editVentures,
   loadVentures,
   moveFolder,
   renameVenture,
+  resolveFolder,
   setGaProperties,
   setTracked,
   splitFolder,
@@ -14,13 +16,14 @@ import {
   type VentureConfig,
 } from "@orbit/attribute"
 import { mkdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import { propertyName } from "@orbit/collectors"
 import { open, orbitHome, syncVentures } from "@orbit/db"
-import { loadConfig } from "@orbit/daemon/config"
+import { loadConfig, projectsRoot } from "@orbit/daemon/config"
 import { reattributeVenture } from "@orbit/daemon/pipeline"
 import { groupingKey, readDismissed, readGaProperties } from "../../lib/data"
 import { collectNow } from "../../lib/live"
+import { actionFailure, type ActionFailure } from "../../lib/issue-actions"
 import { venturesError } from "../../lib/roster"
 
 /**
@@ -68,13 +71,42 @@ export async function renameAction(id: string, name: string): Promise<void> {
 }
 
 export async function trackRepo(folder: string): Promise<void> {
-  const root = loadConfig().ooozzyRoot
+  const root = projectsRoot(loadConfig())
+  if (root === null) throw new Error("no projects root is set")
   if (!unclaimedRepos(root, ventures()).includes(folder)) throw new Error(`${folder} is not an untracked repo`)
   const id = folder.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "")
   const base = root.replace(/\/+$/, "")
   editVentures((text) => addVenture(text, id, [`${base}/${folder}`]))
   await collectNow()
   refresh()
+}
+
+/**
+ * "Add a folder": any folder on disk, typed as a path, becomes a venture of its
+ * own or another folder of `venture`. The path is resolved to one absolute real
+ * path before it is checked against ventures.yml, so the same folder cannot be
+ * listed twice. Failures come back as values: a production build hides a thrown
+ * message, and the founder needs to read why.
+ */
+export async function addFolderAction(path: string, venture?: string): Promise<{ ok: true } | ActionFailure> {
+  try {
+    if (typeof path !== "string" || path.length > 1024) throw new Error("not a folder path")
+    // The server's working directory means nothing to the founder, so a relative path is refused.
+    if (!isAbsolute(path.trim()) && !path.trim().startsWith("~")) throw new Error("give the full path, like /path/to/project")
+    const folder = resolveFolder(path)
+    ventures()
+    editVentures((text) => addFolder(text, folder, venture ? { venture } : {}))
+  } catch (e) {
+    return actionFailure(e)
+  }
+  // The folder is in ventures.yml either way; a failed collect only means the live tick picks it up.
+  try {
+    await collectNow()
+  } catch (e) {
+    console.error("[orbit] collect after adding a folder failed:", (e as Error).message)
+  }
+  refresh()
+  return { ok: true }
 }
 
 /** Past decisions follow the new folders; the ladder supersedes, so nothing is lost. */

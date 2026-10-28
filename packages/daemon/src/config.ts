@@ -17,7 +17,10 @@ export const Config = z.object({
     })
     .default({ default: "claude-cli", tasks: {}, models: {} }),
   vault: z.string().nullable().default(null),
-  ooozzyRoot: z.string().default("~/ooozzy"),
+  /** Where `orbit init` and the Ventures page look for git repos to suggest. Null: none, add folders one by one. */
+  projectsRoot: z.string().nullable().default(null),
+  /** The old name for projectsRoot. Still read so an existing install keeps its suggestions; never written. */
+  ooozzyRoot: z.string().optional(),
   hooks: z
     .object({ claudeCode: z.boolean().default(true), codex: z.boolean().default(false), cursor: z.boolean().default(false) })
     .default({ claudeCode: true, codex: false, cursor: false }),
@@ -40,6 +43,11 @@ export const Config = z.object({
 })
 
 export type Config = z.infer<typeof Config>
+
+/** The folder to suggest repos from: projectsRoot, else the older ooozzyRoot, else none. */
+export function projectsRoot(config: Config): string | null {
+  return config.projectsRoot ?? config.ooozzyRoot ?? null
+}
 
 export function configPath(): string {
   return join(orbitHome(), "config.json")

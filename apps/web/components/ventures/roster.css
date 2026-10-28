@@ -150,6 +150,63 @@
 
 .r-add { justify-self: end; font-size: 13px; }
 
+/* --- add a folder ---------------------------------------------------------- */
+
+/* One quiet line under the roster, on the same grid: a small-caps label, the
+   path written in mono on a hairline, and the same Add as an unclaimed repo. */
+.r-addfolder {
+  display: grid;
+  grid-template-columns: minmax(150px, 220px) minmax(0, 1fr) minmax(150px, 210px) auto;
+  align-items: baseline;
+  gap: 18px;
+  margin-top: 26px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--ln);
+}
+
+.r-addfolder-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--tx-2);
+}
+
+.r-addfolder-input {
+  width: 100%;
+  min-width: 0;
+  padding: 0 0 3px;
+  border: 0;
+  border-bottom: 1px solid var(--ln-2);
+  background: none;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--tx);
+  outline: none;
+  transition: border-color 0.18s;
+}
+
+.r-addfolder-input::placeholder { color: var(--tx-3); }
+.r-addfolder-input:focus { border-bottom-color: var(--a); }
+.r-addfolder-input[aria-invalid] { border-bottom-color: var(--a-time); }
+
+.r-addfolder-error {
+  grid-column: 2 / -1;
+  margin: -8px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--a-time);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .r-addfolder { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; }
+  .r-addfolder-label { grid-column: 1 / -1; }
+  .r-addfolder .r-status { display: none; }
+  .r-addfolder-error { grid-column: 1 / -1; margin: 0; }
+}
+
 /* --- repos no venture claims ----------------------------------------------- */
 
 .r-unclaimed { margin-top: 38px; }

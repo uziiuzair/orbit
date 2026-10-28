@@ -5,7 +5,7 @@
 ```
 @ooozzy/orbit
   bin: { "orbit": "dist/cli.js" }
-  files: dist/, .next/standalone/, .next/static/, public/, migrations/, hooks/
+  files: dist/, .next/standalone/, .next/static/, public/, migrations/   (hooks/ is future work)
   engines: node >= 22
 ```
 
@@ -17,7 +17,8 @@
 ## CLI (`packages/cli`, built on `commander`)
 
 ```
-orbit init [--hooks] [--gate <venture>] [--vault <path>]
+orbit init [--root <path>] [--vault <path>]   # --hooks and --gate <venture> are future work, not in this release
+orbit add <folder> [--venture <id>] [--name <name>]
 orbit start [--foreground] | stop | restart | status
 orbit run <collect|attribute|snapshot|select|narrate|validate|render|all> [--date YYYY-MM-DD] [--venture <id>]
 orbit provider use <claude-cli|codex-cli|anthropic|openai> [--model <m>] [--task <brief|narrate|classify|collect>]
@@ -33,6 +34,10 @@ orbit doctor
 orbit open            # opens http://127.0.0.1:7331
 orbit logs [--date]   # tails out/<date>/orbit.log
 ```
+
+`orbit init` never needs a projects root. With `--root <path>` (saved as `projectsRoot`) or a root already in `config.json`, it scaffolds `ventures.yml` from the folders there; otherwise, or when that folder does not exist, it writes a `ventures.yml` holding only comments that point at `orbit add`.
+
+`orbit add <folder>` adds a project from anywhere on disk. The path may use `~`, be relative to the current directory, contain spaces, end in a slash or be a symlink; it is stored once, as its absolute real path. The folder must exist and be a directory. Without `.git` it prints a warning on stderr and still adds it. Without `--venture` it creates a venture whose id is the folder name as lowercase ASCII letters, digits and hyphens (named `--name`, else from the id), and errors when that id exists (`venture <id> already exists`). With `--venture <id>` it adds the folder to that venture (`unknown venture <id>` if there is none). A folder some venture already covers, literally or through a glob, is refused (`folder already belongs to <id>`). The Ventures page's "Add a folder" field does the same. `orbit venture add <id>` stays the id-first form.
 
 When the daemon is up, `run` and `status` go through `POST /api/run` and `GET /api/status`; otherwise `run` executes in-process and `status` reports "daemon not running".
 
@@ -90,13 +95,17 @@ When the daemon is up, `run` and `status` go through `POST /api/run` and `GET /a
   "schedule": { "nightly": "0 5 * * *", "light": null },
   "provider": { "default": "claude-cli", "tasks": { "classify": "claude-cli" }, "models": {} },
   "vault": "~/Library/Mobile Documents/iCloud~md~obsidian/Documents/uziiuzair",
-  "ooozzyRoot": "~/ooozzy",
+  "projectsRoot": null,
   "hooks": { "claudeCode": true, "codex": false, "cursor": false },
   "privacy": { "sendBodies": false, "maxSnippetChars": 200 },
   "agent": { "maxTurns": 40, "timeoutMs": 600000, "maxBudgetUsd": null },
   "fix": { "open": "auto" }
 }
 ```
+
+`projectsRoot` is a folder whose git repos the Ventures page suggests ("Not in your orbit yet") and `orbit init --root` scaffolds from. It defaults to `null`: no suggestions, and projects are added one folder at a time. Configs written before it existed carry `"ooozzyRoot": "~/ooozzy"`; that key is still read as a fallback when `projectsRoot` is unset, and is never written.
+
+`hooks` and `~/.orbit/hooks/` are future work: nothing installs or reads agent hooks in this release.
 
 `fix.open` picks where a Fix session opens: `auto` (Conduit when its v2 command line tool is on PATH, else Terminal on macOS, else a command to copy), `conduit`, `terminal` or `copy`.
 

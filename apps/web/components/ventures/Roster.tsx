@@ -1,8 +1,8 @@
 "use client"
 
 import Link from "next/link"
-import { useState, useTransition } from "react"
-import { moveFolderAction, renameAction, setTrack, splitFolderAction, trackRepo } from "../../app/ventures/actions"
+import { type FormEvent, useState, useTransition } from "react"
+import { addFolderAction, moveFolderAction, renameAction, setTrack, splitFolderAction, trackRepo } from "../../app/ventures/actions"
 import type { RosterRow } from "../../lib/data"
 import { folderLabel } from "../../lib/roster.ts"
 import FolderEditor from "./FolderEditor"
@@ -14,7 +14,9 @@ import Ribbon from "./Ribbon"
  * activity, a status line and the tracking switch. Untracked ventures keep
  * their row, dimmed, so turning one back on is the same switch. Turning one
  * on, or adding a repo, runs a collect, which takes a few seconds, so the row
- * says so while it works.
+ * says so while it works. Any folder on disk can be added by its path; the
+ * repos under the projects root that no venture claims are listed only when a
+ * root is set.
  */
 export default function Roster({
   rows,
@@ -24,7 +26,7 @@ export default function Roster({
 }: {
   rows: RosterRow[]
   unclaimed: string[]
-  root: string
+  root: string | null
   now: string
 }) {
   const [pending, startTransition] = useTransition()
@@ -130,7 +132,9 @@ export default function Roster({
         })}
       </ul>
 
-      {unclaimed.length > 0 && (
+      <AddFolder disabled={pending} />
+
+      {root !== null && unclaimed.length > 0 && (
         <section className="r-unclaimed" aria-labelledby="r-unclaimed-label">
           <h2 className="r-label" id="r-unclaimed-label">
             Not in your orbit yet <span className="r-label-count">{unclaimed.length}</span>
@@ -194,5 +198,55 @@ function NameField({ initial, onDone }: { initial: string; onDone: (name: string
         if (e.key === "Escape") onDone(null)
       }}
     />
+  )
+}
+
+/**
+ * Any folder, typed as a path, joins the orbit as a venture of its own. The
+ * server resolves `~`, a trailing slash and symlinks, and says why it refused
+ * right under the field.
+ */
+function AddFolder({ disabled }: { disabled: boolean }) {
+  const [path, setPath] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  const [adding, startAdding] = useTransition()
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!path.trim()) return
+    setError(null)
+    startAdding(async () => {
+      const r = await addFolderAction(path.trim())
+      if (r.ok) setPath("")
+      else setError(r.error)
+    })
+  }
+  return (
+    <form className="r-addfolder" onSubmit={submit}>
+      <label className="r-addfolder-label" htmlFor="r-addfolder-path">
+        Add a folder
+      </label>
+      <input
+        id="r-addfolder-path"
+        className="r-addfolder-input"
+        placeholder="/path/to/project"
+        value={path}
+        spellCheck={false}
+        autoComplete="off"
+        aria-invalid={error !== null || undefined}
+        aria-describedby={error ? "r-addfolder-error" : undefined}
+        onChange={(e) => setPath(e.target.value)}
+      />
+      <span className="r-status" data-tone={adding ? "time" : undefined}>
+        {adding ? "collecting" : ""}
+      </span>
+      <button type="submit" className="ghost r-add" disabled={disabled || adding || !path.trim()}>
+        Add
+      </button>
+      {error && (
+        <p className="r-addfolder-error" id="r-addfolder-error" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
   )
 }

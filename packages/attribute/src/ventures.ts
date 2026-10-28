@@ -21,7 +21,8 @@ const Venture = z.object({
 })
 
 export const VenturesFile = z.object({
-  ventures: z.record(z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "venture ids are lowercase slugs"), Venture),
+  // Absent on a fresh install: `orbit init` without a root writes comments only.
+  ventures: z.record(z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "venture ids are lowercase slugs"), Venture).default({}),
   defaults: z
     .object({
       personal_domains: z.array(z.string()).default([]),

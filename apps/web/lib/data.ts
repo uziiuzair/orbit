@@ -36,7 +36,7 @@ import {
   type TrafficComparison,
 } from "@orbit/collectors"
 import { globMatcher, loadVentures, unclaimedRepos, venturesPath, type VentureConfig } from "@orbit/attribute"
-import { loadConfig } from "@orbit/daemon/config"
+import { loadConfig, projectsRoot } from "@orbit/daemon/config"
 import { suggestGaMapping } from "./ga-match.ts"
 import { fixPreviewSentence, historyLines, median, type HistoryLine } from "./issue-view.ts"
 import { factsToWaiting, mergeWaiting, sourceRefs, type SourceRef, type WaitingItem } from "./venture-view.ts"
@@ -659,7 +659,8 @@ export interface RosterRow {
 
 export interface RosterView {
   now: string
-  root: string
+  /** Where unclaimed repos are looked for; null when the founder has set no projects root. */
+  root: string | null
   rows: RosterRow[]
   unclaimed: string[]
   /** Null when Google Analytics has no property list yet. */
@@ -818,13 +819,13 @@ export function readRoster(): RosterView | VenturesError | null {
   // the row out from under the pointer.
   rows.sort((a, b) => (b.last_ts ?? "").localeCompare(a.last_ts ?? "") || a.name.localeCompare(b.name))
 
-  const root = loadConfig().ooozzyRoot
+  const root = projectsRoot(loadConfig())
   const properties = readGaProperties()
   return {
     now: now.toISOString(),
     root,
     rows,
-    unclaimed: unclaimedRepos(root, config),
+    unclaimed: root === null ? [] : unclaimedRepos(root, config),
     ga: properties && gaRows(properties, config),
     grouping: ledger?.grouping ?? null,
   }

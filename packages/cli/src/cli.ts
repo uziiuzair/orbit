@@ -3,7 +3,9 @@ import { execFileSync } from "node:child_process"
 import { Command } from "commander"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { createToolsServer, rootsFor, runBriefing, runDig } from "@orbit/agent"
-import { loadVentures } from "@orbit/attribute"
+import { existsSync } from "node:fs"
+import { join } from "node:path"
+import { addFolder, editVentures, folderSlug, loadVentures, resolveFolder, venturesPath } from "@orbit/attribute"
 import { latestBrief, open, openReadonly, utcDate, type DigRow } from "@orbit/db"
 import { connectGa, readSecret, repoFolders } from "@orbit/collectors"
 import { loadConfig, runAll, runStage, STAGES, startDaemon, type Stage } from "@orbit/daemon"
@@ -19,7 +21,26 @@ program
   .option("--vault <path>", "Obsidian vault for the projection")
   .action((opts: { root?: string; vault?: string }) => {
     for (const line of init(opts)) console.log(line)
-    console.log("next: edit ~/.orbit/ventures.yml, then `orbit run all`")
+    console.log("next: `orbit add <folder>` for each project (or edit ~/.orbit/ventures.yml), then `orbit run all`")
+  })
+
+program
+  .command("add")
+  .description("add a project folder from anywhere: a venture of its own, or another folder of --venture")
+  .argument("<folder>", "the project's folder")
+  .option("--venture <id>", "add the folder to this existing venture instead")
+  .option("--name <name>", "name for the new venture (default: from the folder name)")
+  .action((input: string, opts: { venture?: string; name?: string }) => {
+    if (!existsSync(venturesPath())) return program.error("no ventures.yml yet; run `orbit init` first")
+    let folder: string
+    try {
+      folder = resolveFolder(input)
+      editVentures((text) => addFolder(text, folder, opts))
+    } catch (e) {
+      return program.error((e as Error).message)
+    }
+    if (!existsSync(join(folder, ".git"))) console.error(`warning: ${folder} is not a git repo, so Orbit has no history to read there`)
+    console.log(opts.venture ? `added ${folder} to ${opts.venture}` : `added ${folder} as venture ${folderSlug(folder)}`)
   })
 
 program
