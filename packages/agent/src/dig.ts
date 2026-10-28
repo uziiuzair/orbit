@@ -1,6 +1,6 @@
 import { basename, join } from "node:path"
 import { loadVentures } from "@orbit/attribute"
-import { repoFolders } from "@orbit/collectors"
+import { redactSecrets, repoFolders, secretValues } from "@orbit/collectors"
 import { loadConfig } from "@orbit/daemon/config"
 import {
   finishAgentRun,
@@ -63,6 +63,12 @@ export async function runDig(
         finishAgentRun(db, runId, { status: "failed", error, ...runStats(r) })
         return { status: "failed" as const, runId, digId: null, error }
       }
+      // Recorded first, whatever happens next: it is also how the issue's panel finds
+      // this run, to say why a Dig that did not finish failed. Redacted like every
+      // other read, since sightings carry text from mail and docs.
+      const sightings = issueSightings(db, issue.id).slice(0, SIGHTINGS_SHOWN)
+      const output = redactSecrets(issueOutput(issue, sightings), secretValues())
+      const issueObs = recordObservation(db, runId, "issue", { issue: issue.id }, output)
       if (!release) return fail("another agent run is in progress")
       try {
         const folders = repoFolders(venture.folders)
@@ -70,9 +76,6 @@ export async function runDig(
         // The issue's own repo when it is still one of the venture's; otherwise all of them.
         const folder = issue.repo !== null ? folders.find((f) => basename(f) === issue.repo) : undefined
 
-        const sightings = issueSightings(db, issue.id).slice(0, SIGHTINGS_SHOWN)
-        const output = issueOutput(issue, sightings)
-        const issueObs = recordObservation(db, runId, "issue", { issue: issue.id }, output)
         const lastDig = issueDigs(db, issue.id)[0] ?? null
 
         const { dir, mcpConfigPath, runDir } = prepareRunFiles(runId, venture.id, now, folder)
@@ -97,7 +100,7 @@ export async function runDig(
         if (!result.ok) return fail(result.error ?? "the agent run failed", result)
 
         const read = readRun(db, runId, result.json)
-        const { valid, report } = validateDig(read.json, { observations: read.observations })
+        const { valid, report } = validateDig(read.json, { observations: read.observations, issueObservationId: issueObs })
         const rejected = report.reasons.find((r) => r.startsWith("schema:"))
         if (rejected) return fail(rejected, result)
         // Nothing verified says nothing; the last good Dig stays the one shown.
@@ -169,6 +172,7 @@ You have at most ${budget.maxTurns} turns. Start from the issue's own words, the
 Citations:
 - Every tool result starts with "[obs:<id>]". Cite every sentence with sources: the observation_id is that id, and the quote is text copied verbatim from that result (at least a few words, without the [obs:<id>] prefix). A sentence you cannot support with a verbatim quote must not be written.
 - Gmail results carry no [obs:<id>] prefix. Cite them with observation_id "${GMAIL_CITE_PREFIX}<thread id>" and a verbatim quote from the result.
+- The issue record (the first observation, recorded by code) says what was seen before, not where the issue stands now. status_line must cite at least one other result you read in this run; a status line that cites only the issue record is dropped.
 - The last Dig, if you are shown one, is not a source. Check its claims again before repeating them. Code checks every id and quote and drops what it cannot find.
 
 status is "open" when the issue still waits on the founder, "looks_done" when what you read shows it was handled, and "unclear" when you cannot tell. status_line says why in one short sentence. latest is at most 4 short paragraphs on what happened lately, newest first. next_step is the one next step in one short sentence, or null when the issue looks done or nothing says what comes next.

@@ -1,0 +1,14 @@
+{
+  "status": "looks_done",
+  "status_line": {
+    "text": "The term sheet was already sent.",
+    "sources": [{ "observation_id": "01JBR00000000000000000IS01", "quote": "Send the signed term sheet" }]
+  },
+  "latest": [
+    {
+      "text": "A briefing saw this on Oct 27.",
+      "sources": [{ "observation_id": "01JBR00000000000000000IS01", "quote": "\"seen_at\": \"2026-10-27T09:00:00Z\"" }]
+    }
+  ],
+  "next_step": null
+}

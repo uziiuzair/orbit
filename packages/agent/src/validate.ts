@@ -234,7 +234,15 @@ export function emptyDig(): ValidDig {
  * line that does not verify goes blank and the status becomes "unclear": a claim that
  * the issue is done or still open needs a source like anything else.
  */
-export function validateDig(raw: unknown, ctx: { observations: Map<string, string> }): { valid: ValidDig; report: ValidationReport } {
+/**
+ * `issueObservationId` is the Dig's code-recorded issue observation: it can support a
+ * paragraph, but not the status line alone, since it says what was seen before rather
+ * than where the issue stands now.
+ */
+export function validateDig(
+  raw: unknown,
+  ctx: { observations: Map<string, string>; issueObservationId?: string },
+): { valid: ValidDig; report: ValidationReport } {
   const report: ValidationReport = { checked: 0, dropped: 0, downgraded: 0, ids_rejected: [], reasons: [] }
   try {
     const parsed = DigResult.safeParse(typeof raw === "string" ? parseJson(raw) : raw)
@@ -244,16 +252,21 @@ export function validateDig(raw: unknown, ctx: { observations: Map<string, strin
       report.reasons.push(`schema: dig rejected (${where})`)
       return { valid: emptyDig(), report }
     }
-    return { valid: checkDig(parsed.data, ctx.observations, report), report }
+    return { valid: checkDig(parsed.data, ctx.observations, ctx.issueObservationId ?? null, report), report }
   } catch (err) {
     const reason = `schema: validator failed (${err instanceof Error ? err.message : String(err)})`
     return { valid: emptyDig(), report: { checked: 0, dropped: 0, downgraded: 0, ids_rejected: [], reasons: [reason] } }
   }
 }
 
-function checkDig(d: RawDig, observations: Map<string, string>, report: ValidationReport): ValidDig {
+function checkDig(d: RawDig, observations: Map<string, string>, issueObs: string | null, report: ValidationReport): ValidDig {
   const { verify, rejected } = verifier(observations, report)
-  const statusSources = verify("status_line", d.status_line.sources)
+  let statusSources = verify("status_line", d.status_line.sources)
+  if (statusSources && issueObs !== null && !statusSources.some((s) => s.verified && s.observation_id !== issueObs)) {
+    report.dropped++
+    report.reasons.push("status_line: dropped, cites only the issue record, which does not show where it stands now")
+    statusSources = null
+  }
   const latest: ValidDig["latest"] = []
   d.latest.forEach((p, i) => {
     const sources = verify(`latest[${i}]`, p.sources)

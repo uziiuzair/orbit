@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
-import { issueDigs, observations, open, recordIssues, type DB } from "@orbit/db"
+import { issueDigs, observations, open, recordIssues, recordObservation, type DB } from "@orbit/db"
 import type { AgentRunRequest, AgentRunResult } from "@orbit/llm"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
@@ -77,11 +77,28 @@ const ok = (json: unknown): AgentRunResult => ({
 
 const obsIds = (prompt: string) => [...prompt.matchAll(/\[obs:([0-9A-Z]+)\]/g)].map((m) => m[1]!)
 
-const verified = (prompt: string) => {
-  const id = obsIds(prompt)[0]!
+const runIdOf = (req: AgentRunRequest): string => {
+  const args = (JSON.parse(readFileSync(req.mcpConfigPath, "utf8")) as { mcpServers: { orbit: { args: string[] } } }).mcpServers.orbit.args
+  return args[args.indexOf("--run") + 1]!
+}
+
+// A read in this run, recorded as the tools server would: the status line must cite one
+// besides the issue record.
+const readNotes = (req: AgentRunRequest): string =>
+  recordObservation(db, runIdOf(req), "exec", { argv: ["git", "log"], cwd: api }, "abc123 still no payments provider chosen\n")
+
+const verified = (req: AgentRunRequest) => {
+  const id = obsIds(req.prompt)[0]!
+  const notes = readNotes(req)
   return {
     status: "open",
-    status_line: { text: "You still have to pick a payments provider.", sources: [{ observation_id: id, quote: "Pick a payments provider" }] },
+    status_line: {
+      text: "You still have to pick a payments provider.",
+      sources: [
+        { observation_id: id, quote: "Pick a payments provider" },
+        { observation_id: notes, quote: "still no payments provider chosen" },
+      ],
+    },
     latest: [{ text: "The checkout waits on Stripe or Paddle.", sources: [{ observation_id: id, quote: "the checkout waits on it" }] }],
     next_step: null,
   }
@@ -93,7 +110,7 @@ describe("runDig", () => {
     const r = await runDig(issueId, {
       runAgent: async (q) => {
         req = q
-        return ok(verified(q.prompt))
+        return ok(verified(q))
       },
     })
     expect(r.status).toBe("ok")
@@ -122,22 +139,67 @@ describe("runDig", () => {
     expect(config.mcpServers.orbit.args.slice(3)).toEqual(["agent-tools", "--run", r.runId!, "--venture", "app", "--folder", api])
     // The prompt shows the issue and its sightings as a citable observation.
     const rows = observations(db, r.runId!)
-    expect(rows.map((o) => o.tool)).toEqual(["issue"])
+    expect(rows.map((o) => o.tool)).toEqual(["issue", "exec"])
     expect(q.prompt).toContain(`[obs:${rows[0]!.id}] ${rows[0]!.output}`)
     expect(rows[0]!.output).toContain("Stripe or Paddle, the checkout waits on it.")
   })
 
   it("shows the last dig to the next one", async () => {
-    await runDig(issueId, { runAgent: async (q) => ok(verified(q.prompt)) })
+    await runDig(issueId, { runAgent: async (q) => ok(verified(q)) })
     let prompt = ""
     await runDig(issueId, {
       runAgent: async (q) => {
         prompt = q.prompt
-        return ok(verified(q.prompt))
+        return ok(verified(q))
       },
     })
     expect(prompt).toContain("You still have to pick a payments provider.")
     expect(issueDigs(db, issueId)).toHaveLength(2)
+  })
+
+  it("drops a status line resting on the issue record alone, so the status is unclear", async () => {
+    const r = await runDig(issueId, {
+      runAgent: async (q) => {
+        const id = obsIds(q.prompt)[0]!
+        return ok({
+          status: "looks_done",
+          status_line: { text: "A provider was picked.", sources: [{ observation_id: id, quote: "Pick a payments provider" }] },
+          latest: [{ text: "The checkout waits on Stripe or Paddle.", sources: [{ observation_id: id, quote: "the checkout waits on it" }] }],
+          next_step: null,
+        })
+      },
+    })
+    expect(r.status).toBe("ok")
+    const valid = JSON.parse(issueDigs(db, issueId)[0]!.valid_json) as { status: string; status_line: { text: string } }
+    expect(valid).toMatchObject({ status: "unclear", status_line: { text: "" } })
+  })
+
+  it("redacts Orbit's secrets from the issue record before it is recorded or prompted", async () => {
+    // A fake value, made up for this test.
+    const secret = "fake-dig-token-0004"
+    writeFileSync(join(base, "orbit", "secrets.env"), `ORBIT_GA_CLIENT_SECRET=${secret}\n`)
+    try {
+      recordIssues(db, {
+        ventureId: "app",
+        now: new Date("2026-10-27T10:00:00Z"),
+        source: "brief:r1",
+        facts: null,
+        agent: [{ id: issueId, origin: "agent", kind: "decide", title: "Pick a payments provider", context: `The key ${secret} is in the thread.`, repo: "api", sources: [] }],
+      })
+      let prompt = ""
+      const r = await runDig(issueId, {
+        runAgent: async (q) => {
+          prompt = q.prompt
+          return ok(verified(q))
+        },
+      })
+      const issueRow = observations(db, r.runId!).find((o) => o.tool === "issue")!
+      expect(issueRow.output).toContain("The key [redacted] is in the thread.")
+      expect(issueRow.output).not.toContain(secret)
+      expect(prompt).not.toContain(secret)
+    } finally {
+      rmSync(join(base, "orbit", "secrets.env"))
+    }
   })
 
   it("fails fast on an unknown issue without starting a run", async () => {
@@ -145,7 +207,7 @@ describe("runDig", () => {
     const r = await runDig("01NOPE", {
       runAgent: async (q) => {
         called = true
-        return ok(verified(q.prompt))
+        return ok(verified(q))
       },
     })
     expect(r).toEqual({ status: "failed", runId: null, digId: null, error: "unknown issue 01NOPE" })
@@ -172,7 +234,7 @@ describe("runDig", () => {
       const r = await runDig(issueId, {
         runAgent: async (q) => {
           called = true
-          return ok(verified(q.prompt))
+          return ok(verified(q))
         },
       })
       expect(called).toBe(false)
@@ -187,7 +249,7 @@ describe("runDig", () => {
     await runDig(issueId, {
       runAgent: async (q) => {
         configPath = q.mcpConfigPath
-        return ok(verified(q.prompt))
+        return ok(verified(q))
       },
     })
     const server = (JSON.parse(readFileSync(configPath, "utf8")) as { mcpServers: { orbit: { command: string; args: string[] } } }).mcpServers.orbit

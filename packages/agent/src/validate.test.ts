@@ -269,6 +269,23 @@ describe("validateDig", () => {
     expect(report.reasons).toContain(`status_line: quote not found in ${MAIL}`)
   })
 
+  it("drops a status line that cites only the issue record, so the status is unclear", () => {
+    const ISSUE = "01JBR00000000000000000IS01"
+    const record = '{"issue": {"title": "Send the signed term sheet"}, "sightings": [{"seen_at": "2026-10-27T09:00:00Z"}]}'
+    const observations = new Map([...digCtx().observations, [ISSUE, record]])
+    const { valid, report } = validateDig(digFixture("issue-only"), { observations, issueObservationId: ISSUE })
+    expect(valid.status).toBe("unclear")
+    expect(valid.status_line).toEqual({ text: "", sources: [] })
+    // A paragraph may still rest on the issue record.
+    expect(valid.latest.map((l) => l.text)).toEqual(["A briefing saw this on Oct 27."])
+    expect(report.reasons).toContain("status_line: dropped, cites only the issue record, which does not show where it stands now")
+
+    // The same status line with a second source read in this run stands.
+    const raw = digFixture("issue-only") as { status_line: { sources: unknown[] } }
+    raw.status_line.sources.push({ observation_id: MAIL, quote: "send the signed term sheet by Friday?" })
+    expect(validateDig(raw, { observations, issueObservationId: ISSUE }).valid.status).toBe("looks_done")
+  })
+
   it("strips em-dashes from dig text", () => {
     const { valid } = validateDig(digFixture("em-dash"), digCtx())
     const text = [valid.status_line.text, ...valid.latest.map((l) => l.text), valid.next_step?.text ?? ""].join("\n")
