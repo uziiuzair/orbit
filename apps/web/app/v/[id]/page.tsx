@@ -14,7 +14,7 @@ import Waiting from "../../../components/venture/Waiting"
 import VenturesError from "../../../components/ventures/VenturesError"
 import { briefingQueue } from "../../../lib/briefing-queue"
 import { readIssue, readVenturePage, type IssueView } from "../../../lib/data"
-import { agoText, digIntro, fixOutcome, shortWhen } from "../../../lib/issue-view"
+import { agoText, digFailureLine, digIntro, fixOutcome, shortWhen } from "../../../lib/issue-view"
 import {
   briefLaneStory,
   fallbackSentence,
@@ -220,6 +220,7 @@ function Issue({ ventureId, view, now }: { ventureId: string; view: IssueView; n
         age={latest ? agoText(latest.at, now) : null}
         intro={digIntro(view.digCost)}
         resolved={issue.resolved_at !== null}
+        failure={view.digFailure ? digFailureLine(view.digFailure.error) : null}
       />
       <IssueFix
         ventureId={ventureId}

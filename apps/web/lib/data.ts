@@ -352,6 +352,8 @@ export interface IssueView {
   }
   /** Median cost of recent Dig runs, null until there are three. */
   digCost: number | null
+  /** The issue's latest Dig run when it did not finish and no Dig has landed since. */
+  digFailure: { at: string; error: string } | null
 }
 
 const DIG_COST_SAMPLE = 20
@@ -438,10 +440,15 @@ export function readIssue(ventureId: string, issueId: string): IssueView | null 
       .prepare("SELECT cost_usd FROM agent_run WHERE trigger = 'dig' AND cost_usd IS NOT NULL ORDER BY started_at DESC LIMIT ?")
       .pluck()
       .all(DIG_COST_SAMPLE) as number[]
-    return { issue, sightings, rawDigs, handoffs: issueHandoffs(db, issueId), obs: citedObservations(db, ids), costs }
+    return { issue, sightings, rawDigs, handoffs: issueHandoffs(db, issueId), obs: citedObservations(db, ids), costs, lastRun: lastDigRun(db, ventureId, issueId) }
   })
   if (!read) return null
-  const { issue, sightings, rawDigs, handoffs, obs, costs } = read
+  const { issue, sightings, rawDigs, handoffs, obs, costs, lastRun } = read
+  const newestDig = rawDigs[0]?.at ?? null
+  const digFailure =
+    lastRun && lastRun.status !== "ok" && (newestDig === null || lastRun.at > newestDig)
+      ? { at: lastRun.at, error: lastRun.error ?? `the run ended ${lastRun.status}` }
+      : null
   const refs = (raw: string) => storedRefs(raw, obs)
   const digs: DigView[] = rawDigs.map(({ at, valid }) => ({
     at,
@@ -496,7 +503,25 @@ export function readIssue(ventureId: string, issueId: string): IssueView | null 
       brief,
     },
     digCost: median(costs),
+    digFailure,
   }
+}
+
+/**
+ * The issue's newest finished Dig run, found by the issue observation every Dig records
+ * first (input {"issue": <id>}). A run still going is left out: the panel shows its
+ * progress from the queue instead.
+ */
+function lastDigRun(db: Db, ventureId: string, issueId: string): { status: string; error: string | null; at: string } | null {
+  const row = db
+    .prepare(
+      `SELECT r.status, r.error, COALESCE(r.finished_at, r.started_at) at FROM agent_run r
+       JOIN observation o ON o.run_id = r.id AND o.tool = 'issue'
+       WHERE r.trigger = 'dig' AND r.venture_id = ? AND r.status != 'running' AND json_extract(o.input, '$.issue') = ?
+       ORDER BY r.started_at DESC, r.id DESC LIMIT 1`,
+    )
+    .get(ventureId, issueId) as { status: string; error: string | null; at: string } | undefined
+  return row ?? null
 }
 
 /**

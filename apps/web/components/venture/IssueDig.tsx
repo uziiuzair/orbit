@@ -25,6 +25,7 @@ export default function IssueDig({
   age,
   intro,
   resolved,
+  failure,
 }: {
   ventureId: string
   issueId: string
@@ -34,6 +35,8 @@ export default function IssueDig({
   age: string | null
   intro: string
   resolved: boolean
+  /** Why the latest Dig run did not finish, when none has landed since; written on the server. */
+  failure: string | null
 }) {
   const router = useRouter()
   const [status, setStatus] = useState<Status>(initial)
@@ -126,6 +129,7 @@ export default function IssueDig({
       ) : (
         !busy && <p className="ip-prose">{intro}</p>
       )}
+      {failure && !busy && !error && <p className="ip-alert">{failure}</p>}
       {error && (
         <p className="ip-alert" role="alert">
           {error}

@@ -239,6 +239,8 @@ describe("runDig", () => {
       })
       expect(called).toBe(false)
       expect(r).toEqual({ status: "failed", runId: r.runId, digId: null, error: "another agent run is in progress" })
+      // The issue record is there even so: the panel finds the failed run through it.
+      expect(observations(db, r.runId!).map((o) => [o.tool, o.input])).toEqual([["issue", JSON.stringify({ issue: issueId })]])
       expect(readFileSync(lock, "utf8")).toBe(`${process.ppid}\n`)
     } finally {
       rmSync(lock, { force: true })

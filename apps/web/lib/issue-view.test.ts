@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { ValidDig } from "@orbit/agent"
 import type { HandoffRow, IssueRow, SightingRow } from "@orbit/db"
-import { digIntro, fixOutcome, fixPreviewSentence, fixSentence, historyLines, median } from "./issue-view.ts"
+import { digFailureLine, digIntro, fixOutcome, fixPreviewSentence, fixSentence, historyLines, median } from "./issue-view.ts"
 
 const issue = (over: Partial<IssueRow> = {}): IssueRow => ({
   id: "01ISSUE",
@@ -153,5 +153,16 @@ describe("dig intro", () => {
     expect(median([0.2, 0.5])).toBeNull()
     expect(median([0.5, 0.2, 0.3])).toBe(0.3)
     expect(median([0.1, 0.2, 0.3, 0.4])).toBeCloseTo(0.25)
+  })
+})
+
+describe("dig failure line", () => {
+  it("says the last Dig did not finish and why, as one sentence without em-dashes", () => {
+    expect(digFailureLine("another agent run is in progress")).toBe("The last Dig did not finish: another agent run is in progress.")
+    expect(digFailureLine("dig did not verify: no verified status line or paragraph.")).toBe(
+      "The last Dig did not finish: dig did not verify: no verified status line or paragraph.",
+    )
+    expect(digFailureLine("timed out \u2014 after 600 s\n")).toBe("The last Dig did not finish: timed out, after 600 s.")
+    expect(digFailureLine("")).toBe("The last Dig did not finish.")
   })
 })

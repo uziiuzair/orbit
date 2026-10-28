@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { getIssue, issueSightings, open, recordIssues, upsertSnapshots, type SnapshotInput } from "@orbit/db"
+import { finishAgentRun, getIssue, issueSightings, open, recordIssues, recordObservation, saveDig, startAgentRun, upsertSnapshots, type SnapshotInput } from "@orbit/db"
 import { readGaProperties, readIssue, readOrbit, readVenturePage } from "./data.ts"
 
 describe("a ventures.yml that does not parse", () => {
@@ -170,6 +170,37 @@ describe("waiting items as issues", () => {
     } finally {
       error.mockRestore()
       chmodSync(file, 0o644)
+    }
+  })
+
+  it("readIssue says why the last Dig did not finish until a Dig lands or a later run succeeds", () => {
+    readVenturePage("app")
+    const id = "facts:app:app:no-remote"
+    const db = open()
+    // Each run a minute after the last, so their order never rests on a same-second tie.
+    let minute = 0
+    const digRun = (status: "ok" | "failed" | "partial", error?: string, issue = id) => {
+      const run = startAgentRun(db, "app", "dig", "claude-cli")
+      recordObservation(db, run, "issue", { issue }, "{}")
+      finishAgentRun(db, run, { status, ...(error ? { error } : {}) })
+      const at = new Date(Date.UTC(2026, 9, 28, 9, minute++)).toISOString().replace(/\.\d{3}Z$/, "Z")
+      db.prepare("UPDATE agent_run SET started_at = ?, finished_at = ? WHERE id = ?").run(at, at, run)
+      return run
+    }
+    try {
+      expect(readIssue("app", id)!.digFailure).toBeNull()
+      // A Dig older than the failed run does not hide it.
+      saveDig(db, { issue_id: id, run_id: digRun("ok"), created_at: "2000-01-01T00:00:00Z", valid_json: "{}", report: "{}" })
+      digRun("failed", "another agent run is in progress")
+      expect(readIssue("app", id)!.digFailure).toMatchObject({ error: "another agent run is in progress" })
+      // Another issue's failed Dig is not this one's.
+      digRun("partial", "dig did not verify: nothing", "facts:app:other")
+      expect(readIssue("app", id)!.digFailure).toMatchObject({ error: "another agent run is in progress" })
+      // A Dig landing after the failure hides it.
+      saveDig(db, { issue_id: id, run_id: digRun("ok"), created_at: "2999-01-01T00:00:00Z", valid_json: "{}", report: "{}" })
+      expect(readIssue("app", id)!.digFailure).toBeNull()
+    } finally {
+      db.close()
     }
   })
 

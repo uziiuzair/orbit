@@ -1,6 +1,7 @@
 import type { ValidDig } from "@orbit/agent"
 import type { FixPlace, OpenTarget } from "@orbit/agent/fix"
 import type { HandoffRow, IssueRow, SightingRow } from "@orbit/db"
+import { noDash } from "./no-dash.ts"
 import type { SourceRef } from "./venture-view.ts"
 
 /**
@@ -70,6 +71,12 @@ const DIG_LINE = "Dig checks the repo and your mail for the latest on this, with
 /** The never-dug line; the cost sentence waits for a median of real Dig runs. */
 export function digIntro(medianCost: number | null): string {
   return medianCost === null ? DIG_LINE : `${DIG_LINE} About $${medianCost.toFixed(2)} a dig.`
+}
+
+/** The Dig section's line for a Dig run that failed, was partial, or timed out. */
+export function digFailureLine(error: string): string {
+  const reason = noDash(error).replace(/\s+/g, " ").trim().replace(/[.\s]+$/, "")
+  return reason ? `The last Dig did not finish: ${reason}.` : "The last Dig did not finish."
 }
 
 /** A timeline date: "Oct 27, 9:05 AM", in the machine's zone, which is the founder's. */
