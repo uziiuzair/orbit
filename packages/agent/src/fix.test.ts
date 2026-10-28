@@ -498,7 +498,7 @@ describe("startFixFor", () => {
       expect(realpathSync(readFileSync(join(d, "pwd.txt"), "utf8").trim())).toBe(realpathSync(wtPath))
       expect(readFileSync(join(d, "arg.txt"), "utf8")).toBe(`Fix it: "now" and $(not run) 'please'`)
       expect(git(repo, "branch", "--list", `worktree-${slug}`).toString()).toContain(`worktree-${slug}`)
-      expect(git(repo, "worktree", "list").toString()).toContain(wtPath)
+      expect(git(repo, "worktree", "list", "--porcelain", "-z").toString()).toContain(`worktree ${wtPath}\0`)
 
       // A second run finds the worktree there: git refuses and Orbit's line explains.
       // git's refusal is captured, not left on the test run's stderr.
