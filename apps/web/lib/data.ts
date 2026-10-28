@@ -1,15 +1,18 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { ValidBriefing, ValidSource, ValidationReport } from "@orbit/agent"
+import { factsIssueInputs } from "@orbit/agent/issues"
 import {
   activityRibbons,
   dbPath,
   expandHome,
   lastWorkingDay,
   latestBrief,
+  open,
   openReadonly,
   orbitHome,
   orbitData,
+  recordIssues,
   type ObservationRow,
   type OrbitData,
   type OrbitVenture,
@@ -26,7 +29,7 @@ import {
 import { globMatcher, loadVentures, unclaimedRepos, venturesPath, type VentureConfig } from "@orbit/attribute"
 import { loadConfig } from "@orbit/daemon/config"
 import { suggestGaMapping } from "./ga-match.ts"
-import { factsToWaiting, mergeWaiting, sourceRefs, type SourceRef } from "./venture-view.ts"
+import { factsToWaiting, mergeWaiting, sourceRefs, type SourceRef, type WaitingItem } from "./venture-view.ts"
 import { place, type Ring } from "./orbit-layout.ts"
 import { dayLabel, leftOffEntry, type LeftOff } from "./left-off.ts"
 import { openWorktrees, ribbonLevels, rosterStatus, venturesError } from "./roster.ts"
@@ -125,6 +128,8 @@ export interface VenturePage {
   brief: Brief | null
   /** What the briefing runs are doing, for the status line. */
   runs: BriefRuns
+  /** Git's facts, then the brief's items, each with the issue it is tracked as. */
+  waiting: WaitingItem[]
 }
 
 /** A validated briefing as stored, with the recorded reads it cites. */
@@ -254,7 +259,8 @@ function readRuns(db: Db, id: string, briefAt: string | null): BriefRuns {
  * request rather than stored: computeLanes keeps each repo's answer until its
  * git state changes, so a refresh with nothing new costs stat calls, and a
  * stored copy would lag the worktrees the founder is committing in. A venture
- * with no folders, or folders with no repo, gets an empty graph.
+ * with no folders, or folders with no repo, gets an empty graph. The facts
+ * read here are recorded as issues, so each waiting item has a history.
  */
 export function readVenturePage(id: string): VenturePage | VenturesError | null {
   const all = ventures()
@@ -272,8 +278,30 @@ export function readVenturePage(id: string): VenturePage | VenturesError | null 
     }
   })
   if (!found) return null
-  const graph = computeLanes(config ? repoFolders(config.folders) : [], new Date())
-  return { ...found, config, graph }
+  const now = new Date()
+  const graph = computeLanes(config ? repoFolders(config.folders) : [], now)
+  const facts = factsToWaiting(graph.facts)
+  recordFactsIssues(id, facts, now)
+  const waiting = mergeWaiting(id, facts, found.brief?.valid.waiting_on_you ?? [], found.brief?.observations ?? new Map())
+  return { ...found, config, graph, waiting }
+}
+
+/**
+ * The page's one write: what git's facts showed, through a connection opened
+ * and closed for it. Tracking is a side record; a failure here is logged and
+ * never costs the page.
+ */
+function recordFactsIssues(ventureId: string, facts: WaitingItem[], now: Date): void {
+  try {
+    const db = open()
+    try {
+      recordIssues(db, { ventureId, now, source: "facts", facts: factsIssueInputs(ventureId, facts), agent: null })
+    } finally {
+      db.close()
+    }
+  } catch (e) {
+    console.error(`orbit: could not record waiting items for ${ventureId}: ${e instanceof Error ? e.message : String(e)}`)
+  }
 }
 
 /** A mapped venture's last 14 days of visitors; `days` empty until the first snapshot lands. */
@@ -512,7 +540,7 @@ export function readRoster(): RosterView | VenturesError | null {
     // Only tracked rows say anything but "not tracked", so only they pay for git.
     // The count is the venture page's own: git's facts plus the brief's items.
     const graph = v.track ? computeLanes(repoFolders(v.folders), now) : null
-    const waiting = graph ? mergeWaiting(factsToWaiting(graph.facts), ledger?.waiting.get(v.id) ?? [], new Map()).length : 0
+    const waiting = graph ? mergeWaiting(v.id, factsToWaiting(graph.facts), ledger?.waiting.get(v.id) ?? [], new Map()).length : 0
     return {
       id: v.id,
       name: v.name,

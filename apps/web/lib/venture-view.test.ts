@@ -261,47 +261,61 @@ describe("mergeWaiting", () => {
   })
 
   it("keeps the facts first, then the agent's items", () => {
-    const merged = mergeWaiting(factItems, [agent()], OBS)
+    const merged = mergeWaiting("presence", factItems, [agent()], OBS)
     expect(merged.map((m) => m.origin)).toEqual(["facts", "facts", "agent"])
     expect(merged[2]).toMatchObject({ title: "Approve the photo cleanup", kind: "approve" })
     expect(merged[2]!.sources[0]!.label).toBe("claude_docs/tasks/039-launch-e2e.md:3")
   })
 
   it("drops an agent item of the same kind naming the same branch as a facts item", () => {
-    const merged = mergeWaiting(factItems, [agent({ kind: "push", title: "Push the launch branch", context: "feat/launch-e2e has never left this Mac." })], OBS)
+    const merged = mergeWaiting("presence", factItems, [agent({ kind: "push", title: "Push the launch branch", context: "feat/launch-e2e has never left this Mac." })], OBS)
     expect(merged.map((m) => m.origin)).toEqual(["facts", "facts"])
   })
 
   it("keeps an agent item of the same kind about something else", () => {
-    const merged = mergeWaiting(factItems, [agent({ kind: "push", title: "Create a Cloudflare purge token", context: "Studio purge is a no-op." })], OBS)
+    const merged = mergeWaiting("presence", factItems, [agent({ kind: "push", title: "Create a Cloudflare purge token", context: "Studio purge is a no-op." })], OBS)
     expect(merged).toHaveLength(3)
   })
 
   it("drops the agent's push items when git shows nothing unpushed", () => {
     const clean = factsToWaiting([facts({ unpushed: 0, removable_worktrees: ["/w/m17-photos"] })])
     expect(clean.some((f) => f.kind === "push")).toBe(false)
-    const merged = mergeWaiting(clean, [agent({ kind: "push", title: "Push the launch branch", context: "Two commits are only on this Mac." }), agent()], OBS)
+    const merged = mergeWaiting("presence", clean, [agent({ kind: "push", title: "Push the launch branch", context: "Two commits are only on this Mac." }), agent()], OBS)
     expect(merged.map((m) => [m.origin, m.kind])).toEqual([["facts", "decide"], ["agent", "approve"]])
   })
 
   it("keeps the agent's push items while git shows unpushed commits", () => {
-    const merged = mergeWaiting(factItems, [agent({ kind: "push", title: "Push the docs site", context: "The docs site has a local tag." })], OBS)
+    const merged = mergeWaiting("presence", factItems, [agent({ kind: "push", title: "Push the docs site", context: "The docs site has a local tag." })], OBS)
     expect(merged.map((m) => m.origin)).toEqual(["facts", "facts", "agent"])
   })
 
   it("keeps an agent item naming the branch under a different kind", () => {
-    const merged = mergeWaiting(factItems, [agent({ kind: "decide", title: "Decide whether feat/launch-e2e ships", context: "" })], OBS)
+    const merged = mergeWaiting("presence", factItems, [agent({ kind: "decide", title: "Decide whether feat/launch-e2e ships", context: "" })], OBS)
     expect(merged).toHaveLength(3)
   })
 
   it("drops the agent's duplicate of a removable worktree", () => {
-    const merged = mergeWaiting(factItems, [agent({ kind: "decide", title: "Remove m17-photos worktree", context: "merged already" })], OBS)
+    const merged = mergeWaiting("presence", factItems, [agent({ kind: "decide", title: "Remove m17-photos worktree", context: "merged already" })], OBS)
     expect(merged).toHaveLength(2)
   })
 
   it("gives every item a distinct key", () => {
-    const merged = mergeWaiting(factItems, [agent(), agent()], OBS)
+    const merged = mergeWaiting("presence", factItems, [agent(), agent()], OBS)
     expect(new Set(merged.map((m) => m.key)).size).toBe(merged.length)
+  })
+
+  it("names each item's issue: facts by venture and key, agent by its recorded id, none for an old brief", () => {
+    const old = { ...agent({ title: "Reply to the printer" }) } as Partial<ReturnType<typeof agent>>
+    delete old.issue_id // a brief saved before issue tracking has no issue_id at all
+    const merged = mergeWaiting("presence", factItems, [agent({ issue_id: "01JABC" }), agent({ title: "Ship it" }), old as ReturnType<typeof agent>], OBS)
+    expect(merged.map((m) => m.issueId)).toEqual([
+      `facts:presence:${factItems[0]!.key}`,
+      `facts:presence:${factItems[1]!.key}`,
+      "01JABC",
+      undefined,
+      undefined,
+    ])
+    expect("issueId" in merged[3]!).toBe(false)
   })
 })
 

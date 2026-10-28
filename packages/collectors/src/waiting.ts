@@ -31,7 +31,12 @@ export interface WaitingItem {
   repo?: string
   /** The absolute worktree path a dirty or removable item is about. */
   worktree?: string
+  /** The issue this item is tracked as, for display; absent for an agent item from a brief older than tracking. */
+  issueId?: string
 }
+
+/** A facts item's issue id, scoped to its venture so two ventures' repos never share one. */
+export const factsIssueId = (ventureId: string, key: string): string => `facts:${ventureId}:${key}`
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 

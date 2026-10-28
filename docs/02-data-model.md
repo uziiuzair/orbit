@@ -184,11 +184,11 @@ CREATE TABLE observation (
 
 ## Issues
 
-Briefings rewrite `waiting_on_you` every run, so History needs an identity that survives. Facts issues use the key `facts:<key>` as id; agent issues get a ULID from code. These tables are written by code from validated output, like `brief`; they are not ledger. `agent_run.trigger` gains `'dig'` (migration 004 rebuilds `agent_run`, since SQLite cannot alter a CHECK).
+Briefings rewrite `waiting_on_you` every run, so History needs an identity that survives. Facts issues use `facts:<venture id>:<key>` as id, so two ventures never share one; agent issues get a ULID from code. These tables are written by code from validated output, like `brief`; they are not ledger. `agent_run.trigger` gains `'dig'` (migration 004 rebuilds `agent_run`, since SQLite cannot alter a CHECK).
 
 ```sql
 CREATE TABLE issue (
-  id          TEXT PRIMARY KEY,     -- ULID, or 'facts:<key>' for facts issues
+  id          TEXT PRIMARY KEY,     -- ULID, or 'facts:<venture id>:<key>' for facts issues
   venture_id  TEXT NOT NULL,
   origin      TEXT NOT NULL CHECK (origin IN ('facts','agent')),
   kind        TEXT NOT NULL,        -- decide|approve|push|reply|risk

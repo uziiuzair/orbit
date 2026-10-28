@@ -22,7 +22,7 @@ DROP TABLE agent_run_copy;
 CREATE INDEX idx_agent_run_venture ON agent_run(venture_id, started_at DESC);
 
 CREATE TABLE issue (
-  id          TEXT PRIMARY KEY,     -- ULID, or 'facts:<key>' for facts issues
+  id          TEXT PRIMARY KEY,     -- ULID, or 'facts:<venture id>:<key>' for facts issues
   venture_id  TEXT NOT NULL,
   origin      TEXT NOT NULL CHECK (origin IN ('facts','agent')),
   kind        TEXT NOT NULL,        -- decide|approve|push|reply|risk

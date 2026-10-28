@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
-import { finishAgentRun, observations, open, outDir, saveBrief, startAgentRun, syncVentures, upsertSnapshots, utcDate, type DB } from "@orbit/db"
+import { finishAgentRun, getIssue, observations, open, outDir, saveBrief, startAgentRun, syncVentures, upsertSnapshots, utcDate, type DB } from "@orbit/db"
 import type { AgentRunRequest, AgentRunResult, ToolEvent } from "@orbit/llm"
 import { encodeClaudeProjectDir } from "./roots.ts"
 import { ALLOWED_TOOLS, DISALLOWED_TOOLS, runBriefing } from "./run.ts"
@@ -81,7 +81,7 @@ beforeAll(() => {
 afterAll(() => db.close())
 afterEach(() => {
   rmSync(join(base, "orbit", "out"), { recursive: true, force: true })
-  db.exec("DELETE FROM brief; DELETE FROM observation; DELETE FROM agent_run; DELETE FROM metric_snapshot; DELETE FROM venture")
+  db.exec("DELETE FROM issue_sighting; DELETE FROM issue; DELETE FROM brief; DELETE FROM observation; DELETE FROM agent_run; DELETE FROM metric_snapshot; DELETE FROM venture")
 })
 
 const ok = (over: Partial<AgentRunResult> = {}): AgentRunResult => ({
@@ -340,6 +340,73 @@ describe("runBriefing", () => {
 
     const run = db.prepare("SELECT * FROM agent_run WHERE id = ?").get(r.runId) as Record<string, unknown>
     expect(run).toMatchObject({ status: "ok", model: "claude-opus-5-5", turns: 7, cost_usd: 0.42, error: null, trigger: "manual" })
+  })
+
+  it("tracks a new waiting item as an issue and a later briefing reuses its id", async () => {
+    const withItem = (prompt: string, issue_id: string | null) => {
+      const lanes = obsIds(prompt)[0]!
+      return {
+        ...validJson(prompt),
+        waiting_on_you: [
+          { title: "Decide whether search ships", context: "The lane has sat open for three days.", kind: "decide", issue_id, sources: [{ observation_id: lanes, quote: '"branch": "lane-search"' }] },
+        ],
+      }
+    }
+    const savedIssueId = () => {
+      const brief = db.prepare("SELECT valid_json FROM brief WHERE venture_id = 'app'").pluck().get() as string
+      return (JSON.parse(brief) as { waiting_on_you: Array<{ issue_id: string | null }> }).waiting_on_you[0]!.issue_id
+    }
+    const agentIssues = () => db.prepare("SELECT COUNT(*) FROM issue WHERE venture_id = 'app' AND origin = 'agent'").pluck().get() as number
+
+    const first = await runBriefing("app", "manual", { runAgent: async (req) => ok({ json: withItem(req.prompt, null) }) })
+    expect(first.status).toBe("ok")
+    const id = savedIssueId()
+    expect(id).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/)
+    expect(getIssue(db, id!)).toMatchObject({ venture_id: "app", origin: "agent", kind: "decide", resolved_at: null })
+    // The facts read in the same run is tracked too, venture-scoped.
+    expect(db.prepare("SELECT id FROM issue WHERE venture_id = 'app' AND origin = 'facts'").pluck().all()).toEqual(["facts:app:app:no-remote"])
+    const sighting = db.prepare("SELECT source FROM issue_sighting WHERE issue_id = ?").pluck().get(id) as string
+    expect(sighting).toBe(`brief:${first.runId}`)
+
+    let prompt = ""
+    const second = await runBriefing("app", "manual", {
+      runAgent: async (req) => {
+        prompt = req.prompt
+        return ok({ json: withItem(req.prompt, id) })
+      },
+    })
+    expect(second.status).toBe("ok")
+    // The open issue was offered to the model, and reusing it adds nothing new.
+    expect(prompt).toContain(`${id} | decide | Decide whether search ships`)
+    expect(savedIssueId()).toBe(id)
+    expect(agentIssues()).toBe(1)
+  })
+
+  it("treats an issue id the model invented as new, and records nothing for a partial run", async () => {
+    const lanesOf = (prompt: string) => obsIds(prompt)[0]!
+    const r = await runBriefing("app", "manual", {
+      runAgent: async (req) =>
+        ok({
+          json: {
+            ...validJson(req.prompt),
+            waiting_on_you: [
+              { title: "Pick a name", context: "Two names are in the notes.", kind: "decide", issue_id: "01INVENTED0000000000000000", sources: [{ observation_id: lanesOf(req.prompt), quote: '"branch": "lane-search"' }] },
+            ],
+          },
+        }),
+    })
+    expect(r.status).toBe("ok")
+    const brief = db.prepare("SELECT valid_json FROM brief WHERE venture_id = 'app'").pluck().get() as string
+    const id = (JSON.parse(brief) as { waiting_on_you: Array<{ issue_id: string }> }).waiting_on_you[0]!.issue_id
+    expect(id).not.toBe("01INVENTED0000000000000000")
+    expect(getIssue(db, id)).toMatchObject({ origin: "agent" })
+    expect(getIssue(db, "01INVENTED0000000000000000")).toBeNull()
+
+    const before = db.prepare("SELECT COUNT(*) FROM issue_sighting").pluck().get() as number
+    const partial = await runBriefing("app", "manual", { runAgent: async () => ok({ json: emptyJson() }) })
+    expect(partial.status).toBe("partial")
+    expect(db.prepare("SELECT COUNT(*) FROM issue_sighting").pluck().get()).toBe(before)
+    expect(getIssue(db, id)).toMatchObject({ resolved_at: null })
   })
 
   it("drops an inbox thread no Gmail read returned", async () => {

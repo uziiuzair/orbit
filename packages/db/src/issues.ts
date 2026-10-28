@@ -3,7 +3,7 @@ import type { DB } from "./open.ts"
 import { rfc3339 } from "./paths.ts"
 
 export interface IssueInput {
-  /** Facts: "facts:<WaitingItem.key>". Agent: an existing issue id, or null for new. */
+  /** Facts: "facts:<ventureId>:<WaitingItem.key>". Agent: an existing issue id, or null for new. */
   id: string | null
   origin: "facts" | "agent"
   kind: string

@@ -1,5 +1,5 @@
 import type { ValidBriefing, ValidSource } from "@orbit/agent"
-import { isFactsRepeat, type Lane, type LaneGraph, type LaneState, type RepoFacts, type SourceRef, type WaitingItem } from "@orbit/collectors"
+import { factsIssueId, isFactsRepeat, type Lane, type LaneGraph, type LaneState, type RepoFacts, type SourceRef, type WaitingItem } from "@orbit/collectors"
 import type { ObservationRow } from "@orbit/db"
 import { threadSummaries, type GmailThread } from "@orbit/llm/gmail"
 import { age, daysSince } from "./orbit-layout.ts"
@@ -269,9 +269,13 @@ export function sourceRefs(sources: ValidSource[], obs: Map<string, ObservationR
  * the agent's items. An agent item that repeats a facts item (same kind,
  * naming the same branch or worktree) is dropped rather than shown twice. A
  * "push" item from the agent is dropped when git shows nothing unpushed: the
- * facts were read this page load, the brief may be hours old.
+ * facts were read this page load, the brief may be hours old. Each item
+ * carries the issue it is tracked as: a facts item by its venture and key, an
+ * agent item by the id its briefing recorded (none for a brief older than
+ * issue tracking).
  */
 export function mergeWaiting(
+  ventureId: string,
   facts: WaitingItem[],
   agent: ValidBriefing["waiting_on_you"],
   obs: Map<string, ObservationRow>,
@@ -288,9 +292,10 @@ export function mergeWaiting(
         kind: a.kind,
         sources: sourceRefs(a.sources, obs),
         origin: "agent",
+        ...(a.issue_id ? { issueId: a.issue_id } : {}),
       }),
     )
-  return [...facts, ...fromAgent]
+  return [...facts.map((f) => ({ ...f, issueId: factsIssueId(ventureId, f.key) })), ...fromAgent]
 }
 
 /** A lane in the agent's words, keeping git's note when the agent has no waiting line. */

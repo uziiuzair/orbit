@@ -3,15 +3,17 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { loadVentures } from "@orbit/attribute"
-import { compareTraffic, computeLanes, listWorktrees, redactSecrets, repoFolders, secretValues, type TrafficComparison } from "@orbit/collectors"
+import { compareTraffic, computeLanes, factsToWaiting, listWorktrees, redactSecrets, repoFolders, secretValues, type TrafficComparison } from "@orbit/collectors"
 import { loadConfig } from "@orbit/daemon/config"
 import {
   finishAgentRun,
   lastSuccessfulRun,
   observations,
   open,
+  openAgentIssues,
   orbitHome,
   outDir,
+  recordIssues,
   recordObservation,
   rfc3339,
   saveBrief,
@@ -22,6 +24,7 @@ import {
 } from "@orbit/db"
 import { runClaudeAgent, type AgentRunResult } from "@orbit/llm"
 import { threadIdsIn } from "@orbit/llm/gmail"
+import { briefingIssueInputs } from "./issues.ts"
 import { acquireRunLock } from "./lock.ts"
 import { encodeClaudeProjectDir } from "./roots.ts"
 import { isHeadlessTranscript } from "./transcripts.ts"
@@ -164,6 +167,9 @@ export async function runBriefing(
         facts: recordObservation(db, runId, "facts", { folders }, factsOutput(graph.facts)),
         traffic: traffic ? recordObservation(db, runId, "ga.series", { venture: venture.id, days: 14 }, trafficOutput(traffic)) : null,
       }
+      // The model sees the 20 most recent open issues; the validator accepts any open one.
+      const openIssues = openAgentIssues(db, venture.id, 20).map((i) => ({ id: i.id, title: i.title, kind: i.kind, last_seen: i.last_seen }))
+      const issueIds = new Set(openAgentIssues(db, venture.id, -1).map((i) => i.id)) // LIMIT -1: no limit in SQLite
 
       const date = utcDate(now)
       const dir = outDir(date)
@@ -179,8 +185,7 @@ export async function runBriefing(
 
       const result = await runAgent({
         system: systemPrompt({ maxTurns: config.agent.maxTurns }),
-        // Open issues and their ids are filled from the issue table once tracking is wired.
-        prompt: userPrompt({ venture, lanes: graph, facts: graph.facts, traffic, emailSince, openIssues: [], observationIds: ids }),
+        prompt: userPrompt({ venture, lanes: graph, facts: graph.facts, traffic, emailSince, openIssues, observationIds: ids }),
         schema: briefingJsonSchema,
         cwd: runDir,
         mcpConfigPath,
@@ -213,8 +218,7 @@ export async function runBriefing(
         threadIds: new Set(gmail.flatMap((g) => g.threads)),
         ventureIds: new Set(ventures.map((v) => v.id)),
         folders: new Set(ventures.flatMap((v) => repoFolders(v.folders))),
-        // Filled from the issue table once tracking is wired.
-        issueIds: new Set(),
+        issueIds,
       })
       const rejected = report.reasons.find((r) => r.startsWith("schema:"))
       if (rejected) return fail(rejected, result)
@@ -226,6 +230,14 @@ export async function runBriefing(
         finishAgentRun(db, runId, { status: "partial", error, ...runStats(result) })
         return { status: "partial", runId, error }
       }
+
+      // Only a briefing good enough to save is tracked, and the saved brief carries
+      // the issue id each of its waiting items was recorded as.
+      const inputs = briefingIssueInputs(venture.id, factsToWaiting(graph.facts), valid.waiting_on_you, new Map(rows.map((o) => [o.id, o])), folders)
+      const issued = recordIssues(db, { ventureId: venture.id, now, source: `brief:${runId}`, facts: inputs.facts, agent: inputs.agent })
+      inputs.agentIndex.forEach((at, k) => {
+        valid.waiting_on_you[at]!.issue_id = issued.agent[k]!
+      })
 
       saveBrief(db, {
         venture_id: venture.id,

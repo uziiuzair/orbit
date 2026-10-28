@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { open, upsertSnapshots, type SnapshotInput } from "@orbit/db"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { getIssue, issueSightings, open, upsertSnapshots, type SnapshotInput } from "@orbit/db"
 import { readGaProperties, readOrbit, readVenturePage } from "./data.ts"
 
 describe("a ventures.yml that does not parse", () => {
@@ -99,5 +100,74 @@ describe("traffic and GA properties", () => {
     expect(readGaProperties()).toEqual(list)
     writeFileSync(join(home, "ga-properties.json"), JSON.stringify(list))
     expect(readGaProperties()).toEqual(list)
+  })
+})
+
+describe("waiting items as issues", () => {
+  let home: string
+  const prev = process.env.ORBIT_HOME
+
+  beforeEach(() => {
+    home = realpathSync(mkdtempSync(join(tmpdir(), "orbit-data-")))
+    process.env.ORBIT_HOME = join(home, "orbit")
+    mkdirSync(join(home, "orbit"))
+    // A repo with one commit and no remote: git's facts say "main has no remote".
+    const repo = join(home, "app")
+    mkdirSync(repo)
+    const git = (args: string[]) =>
+      execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { cwd: repo, stdio: "ignore" })
+    git(["init", "-q", "-b", "main"])
+    writeFileSync(join(repo, "README.md"), "hello\n")
+    git(["add", "."])
+    git(["commit", "-qm", "first"])
+    writeFileSync(join(home, "orbit", "ventures.yml"), `ventures:\n  app:\n    folders: [${repo}]\n`)
+    const db = open()
+    db.prepare("INSERT INTO venture (id, name, status) VALUES (?, ?, 'active')").run("app", "App")
+    db.close()
+  })
+
+  afterEach(() => {
+    if (prev === undefined) delete process.env.ORBIT_HOME
+    else process.env.ORBIT_HOME = prev
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  it("a venture page load records facts issues and returns items with issue ids", () => {
+    const page = readVenturePage("app")
+    if (!page || "error" in page) throw new Error("no page")
+    expect(page.waiting).toEqual([expect.objectContaining({ kind: "push", origin: "facts", issueId: "facts:app:app:no-remote" })])
+
+    const db = open()
+    try {
+      expect(getIssue(db, "facts:app:app:no-remote")).toMatchObject({ venture_id: "app", origin: "facts", repo: "app", resolved_at: null })
+      expect(issueSightings(db, "facts:app:app:no-remote")).toEqual([expect.objectContaining({ source: "facts" })])
+    } finally {
+      db.close()
+    }
+    // A second load with nothing changed writes no new sighting.
+    readVenturePage("app")
+    const again = open()
+    try {
+      expect(issueSightings(again, "facts:app:app:no-remote")).toHaveLength(1)
+    } finally {
+      again.close()
+    }
+  })
+
+  it("a page load whose issue write fails still renders, and says so once", () => {
+    // A database the page cannot write to: the read still works, the record does not.
+    const file = join(home, "orbit", "orbit.sqlite")
+    chmodSync(file, 0o444)
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const page = readVenturePage("app")
+      if (!page || "error" in page) throw new Error("no page")
+      expect(page.waiting).toEqual([expect.objectContaining({ kind: "push", issueId: "facts:app:app:no-remote" })])
+      expect(error).toHaveBeenCalledTimes(1)
+      expect(String(error.mock.calls[0]![0])).toMatch(/^orbit: could not record waiting items for app: /)
+    } finally {
+      error.mockRestore()
+      chmodSync(file, 0o644)
+    }
   })
 })

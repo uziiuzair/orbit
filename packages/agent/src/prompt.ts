@@ -39,8 +39,9 @@ You have at most ${budget.maxTurns} turns. Read summaries first: Claude Code ses
 Citations:
 - Every tool result starts with "[obs:<id>]". Cite every sentence and every item with sources: the observation_id is that id, and the quote is text copied verbatim from that result (at least a few words, without the [obs:<id>] prefix). A sentence you cannot support with a verbatim quote must not be written.
 - Gmail results carry no [obs:<id>] prefix. Cite them with observation_id "${GMAIL_CITE_PREFIX}<thread id>" and a verbatim quote from the result.
-- When an item in waiting_on_you is the same issue as one in the open issues list you are given, set its issue_id to that issue's id; otherwise set issue_id to null. Never invent an id.
 - lane_id must be one of the lane ids given to you. thread_id must be a Gmail thread id you saw in a Gmail result. Code checks every id and quote and drops what it cannot find.
+
+When an item in waiting_on_you is the same issue as one in the open issues list you are given, set its issue_id to that issue's id; otherwise set issue_id to null. Never invent an id.
 
 You only read. Never propose sending, replying, drafting, deleting, labelling, committing, pushing, merging or changing anything on the founder's behalf; say what is waiting and let the founder decide.
 

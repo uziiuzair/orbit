@@ -11,11 +11,9 @@ import { briefingQueue } from "../../../lib/briefing-queue"
 import { readVenturePage } from "../../../lib/data"
 import {
   briefLaneStory,
-  factsToWaiting,
   fallbackSentence,
   inboxItems,
   laneStory,
-  mergeWaiting,
   sourceRefs,
   windowDays,
   type LaneStoryData,
@@ -47,13 +45,11 @@ export default async function VenturePage({ params }: { params: Promise<{ id: st
   const page = readVenturePage(id)
   if (!page) notFound()
   if ("error" in page) return <VenturesError error={page.error} />
-  const { venture: v, config, graph, traffic, brief, runs } = page
+  const { venture: v, config, graph, traffic, brief, runs, waiting } = page
   const now = new Date(graph.now)
   const obs = brief?.observations ?? new Map()
   const status = briefingQueue().status(id)
 
-  const facts = factsToWaiting(graph.facts)
-  const waiting = mergeWaiting(facts, brief?.valid.waiting_on_you ?? [], obs)
   const agentSentence = brief ? briefSentence(brief.valid.headline.text, brief.valid.headline.hot) : null
   const sentence = agentSentence ?? fallbackSentence(v.name, graph, waiting)
   // The hot phrase is the time accent when it is about what waits; otherwise the mood accent.
