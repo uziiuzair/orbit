@@ -8,7 +8,23 @@ import { join } from "node:path"
 import { addFolder, editVentures, folderSlug, loadVentures, resolveFolder, venturesPath } from "@orbit/attribute"
 import { latestBrief, open, openReadonly, utcDate, type DigRow } from "@orbit/db"
 import { connectGa, readSecret, repoFolders } from "@orbit/collectors"
-import { loadConfig, runAll, runStage, STAGES, startDaemon, type Stage } from "@orbit/daemon"
+import {
+  currentSpec,
+  installService,
+  loadConfig,
+  removeService,
+  runAll,
+  runStage,
+  serviceKind,
+  serviceState,
+  STAGES,
+  startDaemon,
+  tailFile,
+  waitForWeb,
+  webAnswers,
+  type ServiceKind,
+  type Stage,
+} from "@orbit/daemon"
 import { doctor } from "./doctor.ts"
 import { init } from "./init.ts"
 import { cliVersion } from "./version.ts"
@@ -73,26 +89,103 @@ program
 
 program
   .command("start")
-  .description("start the daemon (only --foreground is built so far)")
-  .option("--foreground", "run in this terminal")
-  .action((opts: { foreground?: boolean }) => {
-    if (!opts.foreground) {
-      program.error("the launchd installer is not built yet; use `orbit start --foreground`")
-    }
-    startDaemon({ foreground: true })
+  .description("run Orbit in the background, now and at every login")
+  .option("--foreground", "run in this terminal instead")
+  .action(async (opts: { foreground?: boolean }) => {
+    if (opts.foreground) return startDaemon({ foreground: true })
+    await startService()
   })
 
-program
-  .command("daemon")
-  .description("run the daemon process (what launchd invokes)")
-  .action(() => startDaemon({ foreground: false }))
+program.command("stop").description("stop the background service and keep it from starting at login").action(stopService)
+program.command("restart").description("restart the background service").action(restartOrbit)
+program.command("status").description("is the background service running").action(serviceStatus)
+
+const daemon = program.command("daemon").description("the background service: start (default), stop, restart, status")
+daemon.command("start", { isDefault: true }).description("same as `orbit start`").action(startService)
+daemon.command("stop").description("same as `orbit stop`").action(stopService)
+daemon.command("restart").description("same as `orbit restart`").action(restartOrbit)
+daemon.command("status").description("same as `orbit status`").action(serviceStatus)
+
+// What the service runs: the web server and the schedule, attached to nothing.
+program.command("serve", { hidden: true }).action(() => startDaemon({ foreground: false }))
 
 program
   .command("open")
   .description("open the cockpit in the browser")
-  .action(() => {
-    execFileSync("open", [`http://127.0.0.1:${loadConfig().port}`])
+  .action(async () => {
+    const { port } = loadConfig()
+    if (!(await webAnswers(port))) {
+      program.error(`Orbit is not running on port ${port}. Start it with \`orbit start\`.`)
+    }
+    execFileSync("open", [`http://127.0.0.1:${port}`])
   })
+
+/** The service kind on this OS, or exit with the foreground fallback. */
+function kindOrExit(): ServiceKind {
+  return serviceKind() ?? program.error(`a background service is not available on ${process.platform}; use \`orbit start --foreground\``)
+}
+
+async function startService(): Promise<void> {
+  const kind = kindOrExit()
+  const { port } = loadConfig()
+  const url = `http://127.0.0.1:${port}`
+  const was = serviceState(kind)
+  if (was.state === "running") {
+    console.log(`Orbit is already running at ${url}. \`orbit restart\` restarts it.`)
+    return
+  }
+  if (await webAnswers(port)) {
+    program.error(`Something already answers on port ${port}, probably \`orbit start --foreground\` or a dev server. Stop it, then run \`orbit start\` again.`)
+  }
+  await install(kind, port, "started")
+}
+
+async function restartOrbit(): Promise<void> {
+  const kind = kindOrExit()
+  if (serviceState(kind).state === "absent") program.error("Orbit's background service is not installed. Start it with `orbit start`.")
+  // Reinstalling, not just kicking the job, picks up a new node or package path.
+  await install(kind, loadConfig().port, "restarted")
+}
+
+async function install(kind: ServiceKind, port: number, verb: string): Promise<void> {
+  const spec = currentSpec()
+  installService(kind, spec)
+  if (await waitForWeb(port, 60_000)) {
+    console.log(`Orbit ${verb} at http://127.0.0.1:${port}. It runs in the background and starts at login; \`orbit stop\` turns it off.`)
+    return
+  }
+  const tail = tailFile(spec.errLog)
+  console.error(`Orbit's service started but nothing answered on port ${port} within a minute.`)
+  if (tail) console.error(`Last lines of ${spec.errLog}:\n${tail}`)
+  else console.error(`Its logs are ${spec.outLog} and ${spec.errLog}.`)
+  process.exitCode = 1
+}
+
+function stopService(): void {
+  const kind = kindOrExit()
+  console.log(removeService(kind) ? "Orbit stopped. It will not start at login until you run `orbit start`." : "Orbit's background service was not installed.")
+}
+
+async function serviceStatus(): Promise<void> {
+  const { port } = loadConfig()
+  const answers = await webAnswers(port)
+  const kind = serviceKind()
+  const s = kind ? serviceState(kind) : null
+  const service = !s
+    ? `not available on ${process.platform}`
+    : s.state === "running"
+      ? `running${s.pid ? ` (pid ${s.pid})` : ""}, starts at login`
+      : s.state === "stopped"
+        ? "installed but not running"
+        : "not installed"
+  console.log(`service  ${service}`)
+  console.log(`web      ${answers ? `answering at http://127.0.0.1:${port}` : `nothing on port ${port}`}`)
+  if (s && s.state !== "absent") {
+    const spec = currentSpec()
+    console.log(`logs     ${spec.outLog}, ${spec.errLog}`)
+  }
+  if (!answers) process.exitCode = 1
+}
 
 const connect = program.command("connect").description("sign in to an external source")
 

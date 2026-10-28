@@ -5,13 +5,14 @@ import { afterAll, afterEach, beforeEach } from "vitest"
 
 // Every test file starts in a throwaway home: ORBIT_HOME and HOME point into a fresh
 // temp folder, so nothing a test forgets to isolate can reach the founder's ~/.orbit,
-// ~/.claude.json or ~/.claude. `osascript` and `conduit` on PATH are stubs that refuse,
-// so a Fix that reaches a real spawn cannot open a Terminal window or a Conduit session.
+// ~/.claude.json or ~/.claude. `osascript`, `conduit`, `launchctl` and `systemctl` on PATH
+// are stubs that refuse, so a test that reaches a real spawn cannot open a Terminal window
+// or a Conduit session, or install a real background service.
 // A test that points Orbit's home (ORBIT_HOME, else $HOME/.orbit) at the real ~/.orbit fails.
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "orbit-test-")))
 for (const d of ["orbit", "home", "bin"]) mkdirSync(join(base, d))
-for (const cmd of ["osascript", "conduit"]) {
+for (const cmd of ["osascript", "conduit", "launchctl", "systemctl"]) {
   const stub = join(base, "bin", cmd)
   writeFileSync(stub, `#!/bin/sh\necho "${cmd} is stubbed in tests" >&2\nexit 1\n`)
   chmodSync(stub, 0o755)

@@ -3,7 +3,7 @@ import { existsSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { dbPath, open, orbitHome, packageRoot } from "@orbit/db"
 import { loadVentures, venturesPath } from "@orbit/attribute"
-import { loadConfig } from "@orbit/daemon"
+import { loadConfig, serviceKind, serviceState, type Run, type ServiceKind } from "@orbit/daemon"
 import { loadToken } from "@orbit/collectors"
 import { claudeDoctor } from "@orbit/llm"
 import { sandboxed } from "@orbit/proxy"
@@ -79,6 +79,19 @@ export function sandboxCheck(platform: NodeJS.Platform = process.platform, avail
   return { name, ok: true, detail: "available" }
 }
 
+/**
+ * The background service. Not installed is fine (`orbit start --foreground` works);
+ * installed but not running means launchd or systemd keeps failing to start it.
+ */
+export function serviceCheck(kind: ServiceKind | null = serviceKind(), run?: Run, home?: string): Check {
+  const name = "background service"
+  if (!kind) return { name, ok: true, detail: `not available on ${process.platform}; use \`orbit start --foreground\`` }
+  const s = serviceState(kind, run, home)
+  if (s.state === "running") return { name, ok: true, detail: `running${s.pid ? ` (pid ${s.pid})` : ""}` }
+  if (s.state === "absent") return { name, ok: true, detail: "not installed (orbit start)" }
+  return { name, ok: false, detail: `installed but not running; see ${join(orbitHome(), "out", "service.err.log")}` }
+}
+
 export async function doctor(): Promise<Check[]> {
   return [
     check("node >= 22", () => {
@@ -124,6 +137,7 @@ export async function doctor(): Promise<Check[]> {
     ...(await claudeChecks()),
     // Without it the agent's exec tool still runs, but only behind the command policy.
     sandboxCheck(),
+    serviceCheck(),
     // Not an error: GA is optional, and the venture page hides traffic without it.
     check("google analytics", () => (loadToken() ? "token present" : "not connected (orbit connect ga)")),
   ]
