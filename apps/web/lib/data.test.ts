@@ -3,8 +3,8 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { finishAgentRun, getIssue, issueSightings, open, recordIssues, recordObservation, saveDig, startAgentRun, upsertSnapshots, type SnapshotInput } from "@orbit/db"
-import { readGaProperties, readIssue, readOrbit, readVenturePage } from "./data.ts"
+import { finishAgentRun, getIssue, issueSightings, open, recordIssues, recordObservation, saveDig, setSyncState, startAgentRun, upsertSnapshots, type SnapshotInput } from "@orbit/db"
+import { checkedAt, readGaProperties, readIssue, readOrbit, readVenturePage } from "./data.ts"
 
 describe("a ventures.yml that does not parse", () => {
   let home: string
@@ -303,5 +303,20 @@ describe("waiting items as issues", () => {
     expect(readIssue("app", otherId)).toBeNull()
     writeFileSync(join(home, "orbit", "ventures.yml"), `ventures:\n  app:\n    folders: [${join(home, "app")}]\n  other:\n    folders: []\n`)
     expect(readIssue("other", otherId)).toMatchObject({ issue: { id: otherId }, history: [expect.objectContaining({ text: "First seen: Reply to Sara" })] })
+  })
+})
+
+describe("checkedAt", () => {
+  it("is the newest read of the venture's own repos, and null for none", () => {
+    const db = open(":memory:")
+    const home = process.env.HOME!
+    const row = (folder: string, at: string) =>
+      setSyncState(db, { source: `git://~${folder.slice(home.length)}`, cursor: null, last_run_at: at, last_status: "ok", last_error: null })
+    row(join(home, "a"), "2026-11-01T19:50:00Z")
+    row(join(home, "b"), "2026-11-01T19:52:00Z")
+    row(join(home, "other"), "2026-11-01T19:59:00Z")
+    expect(checkedAt(db, [join(home, "a"), join(home, "b")])).toBe("2026-11-01T19:52:00Z")
+    expect(checkedAt(db, [join(home, "never")])).toBeNull()
+    expect(checkedAt(db, [])).toBeNull()
   })
 })

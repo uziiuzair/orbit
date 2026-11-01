@@ -3,6 +3,7 @@ import GroupingSuggestion from "../../components/ventures/GroupingSuggestion"
 import Roster from "../../components/ventures/Roster"
 import VenturesError from "../../components/ventures/VenturesError"
 import { readRoster } from "../../lib/data"
+import { agoText } from "../../lib/issue-view"
 import "../../components/venture/venture.css"
 import "../../components/ventures/roster.css"
 
@@ -41,7 +42,8 @@ export default function VenturesPage() {
       )}
       <p className="r-sub">
         Each ribbon is a fortnight per cell. Turning a venture off keeps its history; it just leaves the orbit and stops
-        being read.
+        being read.{" "}
+        {view.checked_at ? `Orbit last checked your repos ${agoText(view.checked_at, new Date(view.now))}.` : "Orbit has not checked your repos yet."}
       </p>
       <Roster rows={view.rows} unclaimed={view.unclaimed} root={view.root} now={view.now} />
       {view.grouping && <GroupingSuggestion grouping={view.grouping} />}

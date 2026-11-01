@@ -31,6 +31,7 @@ import {
   propertyName,
   repoFolders,
   secretValues,
+  sourceFor,
   type GaProperty,
   type LaneGraph,
   type TrafficComparison,
@@ -143,6 +144,8 @@ export interface VenturePage {
   runs: BriefRuns
   /** Git's facts, then the brief's items, each with the issue it is tracked as. */
   waiting: WaitingItem[]
+  /** When Orbit last read the venture's repos for new commits; null if it never has. */
+  checked_at: string | null
 }
 
 /** A validated briefing as stored, with the recorded reads it cites. */
@@ -240,6 +243,17 @@ function readBrief(db: Db, id: string): Brief | null {
   return { created_at: row.created_at, valid, report, observations: citedObservations(db, ids), reads: ids.length }
 }
 
+/** The newest time the git collector read any of these repos, from sync_state. */
+export function checkedAt(db: Db, folders: string[]): string | null {
+  if (folders.length === 0) return null
+  return (
+    (db
+      .prepare(`SELECT MAX(last_run_at) FROM sync_state WHERE source IN (${folders.map(() => "?").join(",")})`)
+      .pluck()
+      .get(...folders.map(sourceFor)) as string | null) ?? null
+  )
+}
+
 function readRuns(db: Db, id: string, briefAt: string | null): BriefRuns {
   const running = db
     .prepare("SELECT started_at FROM agent_run WHERE venture_id = ? AND status = 'running' ORDER BY started_at DESC LIMIT 1")
@@ -288,6 +302,7 @@ export function readVenturePage(id: string): VenturePage | VenturesError | null 
       traffic: config?.ga_properties.length ? readTraffic(db, id) : null,
       brief,
       runs: readRuns(db, id, brief?.created_at ?? null),
+      checked_at: checkedAt(db, config ? repoFolders(config.folders) : []),
     }
   })
   if (!found) return null
@@ -659,6 +674,8 @@ export interface RosterRow {
 
 export interface RosterView {
   now: string
+  /** When the last collect finished: how fresh every row is. Null before the first one. */
+  checked_at: string | null
   /** Where unclaimed repos are looked for; null when the founder has set no projects root. */
   root: string | null
   rows: RosterRow[]
@@ -823,6 +840,7 @@ export function readRoster(): RosterView | VenturesError | null {
   const properties = readGaProperties()
   return {
     now: now.toISOString(),
+    checked_at: ledger?.data.ledger.last_collect?.finished_at ?? null,
     root,
     rows,
     unclaimed: root === null ? [] : unclaimedRepos(root, config),

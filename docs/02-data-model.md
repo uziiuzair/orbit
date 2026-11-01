@@ -72,7 +72,7 @@ CREATE TABLE events (
   ts            TEXT NOT NULL,
   ts_end        TEXT,
   observed_at   TEXT NOT NULL,
-  actor         TEXT,               -- 'me' | email | 'claude-code' | 'codex' | 'cursor'
+  actor         TEXT,               -- 'me' | a teammate's git name, else email | 'claude-code' | 'codex' | 'cursor'
   subject       TEXT,               -- repo path | threadId | PR number | invoice id
   title         TEXT,
   body          TEXT,               -- searchable, capped 2000 chars, never full MIME
