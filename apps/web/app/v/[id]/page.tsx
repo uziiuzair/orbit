@@ -113,6 +113,7 @@ export default async function VenturePage({
           failed={runs.failed}
           runningSince={runs.running_since}
           initial={status}
+          checkedAt={page.checked_at}
         />
       </header>
 

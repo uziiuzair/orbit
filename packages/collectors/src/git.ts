@@ -11,6 +11,8 @@ import type { CollectResult, ParsedEvents, RunContext } from "./types.ts"
  * folder. Worktrees are not enumerated separately: `git log --all` from the
  * main checkout already walks their branches, and a second source for the
  * same object store would ledger every commit twice under two source names.
+ * Every author's commits are read, so a teammate's work counts as activity;
+ * the founder's carry actor "me", a teammate's their name, and bots are skipped.
  */
 
 const US = "\x1f"
@@ -50,22 +52,35 @@ export function sourceFor(folder: string): string {
   return "git://" + (folder.startsWith(home + "/") ? "~" + folder.slice(home.length) : folder)
 }
 
-export function parseGitLog(folder: string, stdout: string): ParsedEvents {
+/** Dependabot, Renovate and the like: `[bot]` in the name or the noreply address. */
+const isBot = (name: string, email: string) => /\[bot\]/i.test(name) || /\[bot\]/i.test(email)
+
+/**
+ * `me` is the repo's own git identity (user.name, user.email): a commit matching
+ * either is the founder's. With no identity configured every commit is "me", as
+ * before teammates were read.
+ */
+export function parseGitLog(folder: string, stdout: string, me: string[] = []): ParsedEvents {
   const source = sourceFor(folder)
+  const mine = new Set(me.map((m) => m.toLowerCase()))
   return stdout
     .split(RS)
     .map((r) => r.replace(/^\n+/, ""))
     .filter((r) => r.length > 0)
-    .map((r) => {
+    .flatMap((r) => {
       const [sha, author_name, author_email, authored_at, committed_at, subject, body] = r.split(US)
       if (!sha || !authored_at) throw new Error(`git log record without sha/date in ${folder}`)
+      const name = author_name ?? ""
+      const email = author_email ?? ""
+      if (isBot(name, email)) return []
+      const isMe = mine.size === 0 || mine.has(name.toLowerCase()) || mine.has(email.toLowerCase())
       const b = (body ?? "").trim()
       return {
         source,
         source_ref: sha,
         type: "git.commit",
         ts: rfc3339(new Date(authored_at)),
-        actor: "me",
+        actor: isMe ? "me" : name || email,
         subject: folder,
         title: subject ?? "",
         body: b || null,
@@ -111,14 +126,13 @@ export function collectGit(ctx: RunContext): CollectResult {
         ? new Date(new Date(state.cursor).getTime() - 86_400_000).toISOString()
         : null
       try {
-        const authors = identity(folder).flatMap((a) => ["--author", a])
+        const me = identity(folder)
         let stdout = ""
         try {
           stdout = git(folder, [
             "log",
             "--all",
             ...(since ? [`--since=${since}`] : []),
-            ...authors,
             `--pretty=format:${FORMAT}`,
           ])
         } catch (e) {
@@ -126,7 +140,7 @@ export function collectGit(ctx: RunContext): CollectResult {
           if (!/does not have any commits|bad default revision/.test(String((e as { stderr?: string }).stderr))) throw e
         }
         raw.push({ folder, since, stdout })
-        const events = parseGitLog(folder, stdout)
+        const events = parseGitLog(folder, stdout, me)
         parsed.push(...events)
         const newest = events.reduce<string | null>((m, e) => {
           const c = (e.payload as { committed_at: string }).committed_at

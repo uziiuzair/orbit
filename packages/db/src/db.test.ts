@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { attribute, ingestEvents, migrate, open, orbitData, recordObservation, startAgentRun, syncVentures, unattributedEvents } from "./index.ts"
+import { attribute, getSyncState, ingestEvents, migrate, open, orbitData, recordObservation, setSyncState, startAgentRun, syncVentures, unattributedEvents } from "./index.ts"
 
 const commit = (ref: string, ts: string, subject = "/r/arlo") => ({
   source: "git://~/r/arlo",
@@ -47,6 +47,26 @@ describe("db", () => {
       ).toThrow(/CHECK/)
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all()
       for (const t of ["issue", "issue_sighting", "dig", "handoff"]) expect(tables).toContain(t)
+      db.close()
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("005 clears git cursors so every author's history is read once, and leaves other sources alone", () => {
+    const migrations = join(dirname(fileURLToPath(import.meta.url)), "..", "migrations")
+    const tmp = mkdtempSync(join(tmpdir(), "orbit-mig-"))
+    try {
+      for (const f of readdirSync(migrations).filter((f) => !f.startsWith("005"))) cpSync(join(migrations, f), join(tmp, f))
+      const db = new Database(join(tmp, "t.sqlite"))
+      migrate(db, tmp)
+      setSyncState(db, { source: "git://~/ooozzy/arlo", cursor: "2026-10-30T16:50:57Z", last_run_at: "t", last_status: "ok", last_error: null })
+      setSyncState(db, { source: "ga://123", cursor: "c", last_run_at: "t", last_status: "ok", last_error: null })
+      cpSync(join(migrations, "005_git_all_authors.sql"), join(tmp, "005_git_all_authors.sql"))
+      expect(migrate(db, tmp)).toEqual(["005_git_all_authors.sql"])
+      expect(getSyncState(db, "git://~/ooozzy/arlo")?.cursor).toBeNull()
+      expect(getSyncState(db, "git://~/ooozzy/arlo")?.last_run_at).toBe("t")
+      expect(getSyncState(db, "ga://123")?.cursor).toBe("c")
       db.close()
     } finally {
       rmSync(tmp, { recursive: true, force: true })
@@ -107,6 +127,27 @@ describe("db", () => {
     expect(o.ventures.find((v) => v.id === "dusty")).toMatchObject({ last_ts: null, events_total: 0 })
     expect(o.ventures.at(-1)!.id).toBe("dusty")
     expect(o.edges).toEqual([{ a: "arlo", b: "presence", shared_days: 3 }])
+  })
+
+  it("a teammate's commits count as activity but do not move the founder's recency or edges", () => {
+    const db = open(":memory:")
+    syncVentures(db, [
+      { id: "arlo", name: "Arlo", status: "active", folders: [] },
+      { id: "conduit", name: "Conduit", status: "active", folders: [] },
+    ])
+    const days = ["2026-10-20", "2026-10-21", "2026-10-22"]
+    ingestEvents(db, [
+      commit("mine", "2026-10-10T10:00:00Z"),
+      ...days.map((d, i) => ({ ...commit(`t${i}`, `${d}T10:00:00Z`), actor: "Usman" })),
+      ...days.map((d, i) => ({ ...commit(`c${i}`, `${d}T12:00:00Z`), source: "git://~/r/conduit", actor: "me" })),
+    ])
+    for (const e of unattributedEvents(db)) {
+      const v = e.source.endsWith("conduit") ? "conduit" : "arlo"
+      attribute(db, { event_id: e.event_id, venture_id: v, confidence: 1, method: "rule:path", rule_id: null })
+    }
+    const o = orbitData(db, { now: new Date("2026-10-27T00:00:00Z") })
+    expect(o.ventures.find((v) => v.id === "arlo")).toMatchObject({ last_ts: "2026-10-10T10:00:00Z", first_ts: "2026-10-10T10:00:00Z", events_7d: 3, events_total: 4 })
+    expect(o.edges).toEqual([])
   })
 })
 
@@ -207,5 +248,22 @@ describe("lastWorkingDay", () => {
     })
     expect(lastWorkingDay(db, { now, timeZone: "UTC", ventureIds: ["orbit"] })).toBeNull()
     expect(lastWorkingDay(db, { now, timeZone: "UTC", lookbackDays: 2 })).toBeNull()
+  })
+
+  it("only the founder's own events make a working day", async () => {
+    const { lastWorkingDay } = await import("./orbit.ts")
+    const now = new Date("2026-10-27T12:00:00Z")
+    const db = open(":memory:")
+    ingestEvents(db, [
+      { ...commit("t", "2026-10-26T09:00:00Z"), source: "git://~/r/conduit", actor: "Usman" },
+      { ...commit("m", "2026-10-24T09:00:00Z"), source: "git://~/r/arlo", actor: "me" },
+    ])
+    for (const e of unattributedEvents(db)) {
+      attribute(db, { event_id: e.event_id, venture_id: e.source.slice("git://~/r/".length), confidence: 1, method: "rule:path", rule_id: null })
+    }
+    expect(lastWorkingDay(db, { now, timeZone: "UTC" })).toEqual({
+      date: "2026-10-24",
+      ventures: [{ id: "arlo", first_ts: "2026-10-24T09:00:00Z", last_ts: "2026-10-24T09:00:00Z", events: 1 }],
+    })
   })
 })

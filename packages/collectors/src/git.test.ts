@@ -21,6 +21,21 @@ describe("parseGitLog", () => {
     expect(ev[1]!.body).toBeNull()
   })
 
+  it("marks the founder's commits by name or email, case aside, and names a teammate", () => {
+    const rec = (sha: string, name: string, email: string) =>
+      [sha, name, email, "2026-10-01T00:00:00Z", "2026-10-01T00:00:00Z", "s", ""].join("\x1f") + "\x1e"
+    const out = rec("a", "Uzair Hayat", "u@x") + rec("b", "someone", "ME@X") + rec("c", "Usman", "usman@x") + rec("d", "", "anon@x")
+    const actors = parseGitLog("/r/x", out, ["uzair hayat", "me@x"]).map((e) => e.actor)
+    expect(actors).toEqual(["me", "me", "Usman", "anon@x"])
+  })
+
+  it("with no identity configured every commit is the founder's; bots are skipped either way", () => {
+    const rec = (sha: string, name: string, email: string) =>
+      [sha, name, email, "2026-10-01T00:00:00Z", "2026-10-01T00:00:00Z", "s", ""].join("\x1f") + "\x1e"
+    const ev = parseGitLog("/r/x", rec("a", "Anyone", "a@x") + rec("b", "renovate[bot]", "bot@x"))
+    expect(ev.map((e) => [e.source_ref, e.actor])).toEqual([["a", "me"]])
+  })
+
   it("returns nothing for empty output", () => {
     expect(parseGitLog("/r/x", "")).toEqual([])
   })
@@ -40,8 +55,9 @@ describe("collectGit", () => {
     g("config", "user.email", "founder@test")
     g("commit", "--allow-empty", "-q", "-m", "first")
     g("commit", "--allow-empty", "-q", "-m", "second")
-    // Someone else's commit must not reach the founder's ledger.
+    // A teammate's commit counts, under their name; a bot's does not.
     g("-c", "user.name=Other", "-c", "user.email=o@x", "commit", "--allow-empty", "-q", "-m", "theirs")
+    g("-c", "user.name=dependabot[bot]", "-c", "user.email=49699333+dependabot[bot]@users.noreply.github.com", "commit", "--allow-empty", "-q", "-m", "bump")
     execFileSync("git", ["init", "-q", join(root, "ooozzy", "empty")])
   })
 
@@ -50,7 +66,7 @@ describe("collectGit", () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  it("is idempotent, filters by author, writes raw output first, tolerates empty repos", () => {
+  it("is idempotent, reads every author but bots, writes raw output first, tolerates empty repos", () => {
     const db = open(":memory:")
     const ventures = parseVentures(
       `ventures:\n  demo:\n    folders: ["${root}/ooozzy/demo*"]\n  empty:\n    folders: ["${root}/ooozzy/empty"]\n`
@@ -58,10 +74,15 @@ describe("collectGit", () => {
     const ctx = { db, date: "2026-10-27", ventures, log: () => {} }
     const first = collectGit(ctx)
     expect(first.status).toBe("ok")
-    expect(first.inserted).toBe(2)
+    expect(first.inserted).toBe(3)
     const again = collectGit(ctx)
     expect(again.inserted + again.updated).toBe(0)
-    expect(db.prepare("SELECT COUNT(*) FROM events").pluck().get()).toBe(2)
+    const rows = db.prepare("SELECT title, actor FROM events ORDER BY title").all()
+    expect(rows).toEqual([
+      { title: "first", actor: "me" },
+      { title: "second", actor: "me" },
+      { title: "theirs", actor: "Other" },
+    ])
     const raw = JSON.parse(readFileSync(join(root, ".orbit", "out", "2026-10-27", "git-demo.json"), "utf8"))
     expect(raw[0].stdout).toContain("second")
   })

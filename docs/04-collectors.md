@@ -18,8 +18,8 @@ Rules: idempotent, cursor in `sync_state`, raw response written to `out/<date>/<
 
 ### git (local)
 - Enumerate `venture.folder_glob` directories that contain `.git` (including `.claude/worktrees/*`).
-- `git log --all --since=<cursor> --author=<git user.name> --pretty='%H%x1f%an%x1f%aI%x1f%s%x1f%b%x1e'`.
-- Event: `type=git.commit`, `source=git://<folder>`, `source_ref=<sha>`, `subject=<folder>`, `title=<subject line>`.
+- `git log --all --since=<cursor> --pretty='%H%x1f%an%x1f%ae%x1f%aI%x1f%cI%x1f%s%x1f%b%x1e'`, every author (D19).
+- Event: `type=git.commit`, `source=git://<folder>`, `source_ref=<sha>`, `subject=<folder>`, `title=<subject line>`, `actor` = `me` when the author's name or email matches the repo's `user.name` or `user.email` (case aside; every commit when neither is set), else the author's name (email if no name). Authors with `[bot]` in the name or email are skipped.
 - Trailer `Venture: <id>` read with `git interpret-trailers --parse` becomes `rule:trailer` at 1.0.
 - Attribution otherwise `rule:path` at 1.0 from the folder glob.
 

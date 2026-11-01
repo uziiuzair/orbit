@@ -18,9 +18,10 @@ export interface OrbitVenture {
   name: string
   status: "active" | "paused" | "sunset"
   url: string | null
-  /** Newest attributed event, RFC 3339, or null if the ledger has never seen it. */
+  /** The founder's newest attributed event, RFC 3339, or null if they have none. */
   last_ts: string | null
   first_ts: string | null
+  /** Counts include teammates' commits. */
   events_7d: number
   events_30d: number
   events_90d: number
@@ -48,6 +49,14 @@ export interface OrbitData {
 
 const DAY = 86_400_000
 
+/**
+ * The founder's own events. Teammates' commits count as a venture's activity
+ * (counts, ribbons, briefing triggers), but where the founder's attention went
+ * (the orbit's placement, shared days, where they left off) is theirs alone.
+ * Events with no actor predate the column's use and are the founder's.
+ */
+const MINE = "(e.actor IS NULL OR e.actor = 'me')"
+
 export interface OrbitOptions {
   now?: Date
   recentPerVenture?: number
@@ -67,13 +76,13 @@ export function orbitData(db: DB, opts: OrbitOptions = {}): OrbitData {
   const rows = db
     .prepare(
       `WITH live AS (
-         SELECT ev.venture_id, e.event_id, e.ts
+         SELECT ev.venture_id, e.event_id, e.ts, ${MINE} AS mine
          FROM event_ventures ev JOIN events e USING (event_id)
          WHERE ev.superseded_by IS NULL
        )
        SELECT v.id, v.name, v.status, v.url,
-              MAX(l.ts) AS last_ts,
-              MIN(l.ts) AS first_ts,
+              MAX(CASE WHEN l.mine THEN l.ts END) AS last_ts,
+              MIN(CASE WHEN l.mine THEN l.ts END) AS first_ts,
               COUNT(l.event_id) AS events_total,
               SUM(l.ts >= @d7) AS events_7d,
               SUM(l.ts >= @d30) AS events_30d,
@@ -107,7 +116,7 @@ export function orbitData(db: DB, opts: OrbitOptions = {}): OrbitData {
          SELECT DISTINCT ev.venture_id AS v, substr(e.ts, 1, 10) AS d
          FROM event_ventures ev JOIN events e USING (event_id)
          WHERE ev.superseded_by IS NULL AND ev.venture_id NOT IN ('unknown', 'personal')
-           AND e.ts >= @since
+           AND e.ts >= @since AND ${MINE}
        )
        SELECT a.v AS a, b.v AS b, COUNT(*) AS shared_days
        FROM days a JOIN days b ON a.d = b.d AND a.v < b.v
@@ -216,7 +225,7 @@ export function lastWorkingDay(db: DB, opts: WorkingDayOptions = {}): WorkingDay
       `SELECT ev.venture_id AS id, e.ts
        FROM event_ventures ev JOIN events e USING (event_id)
        WHERE ev.superseded_by IS NULL AND ev.venture_id NOT IN ('unknown', 'personal')
-         AND e.ts >= ?
+         AND e.ts >= ? AND ${MINE}
        ORDER BY e.ts DESC`
     )
     .all(since) as Array<{ id: string; ts: string }>

@@ -27,7 +27,8 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /**
  * How fresh the briefing is and what the agent is doing about it, beside the
  * breadcrumb: when it was read and from how many reads, whether git has moved
- * since, a failed last refresh, and the Refresh control. While a run is
+ * since, when Orbit last checked for commits, a failed last refresh, and the
+ * Refresh control. While a run is
  * queued or running it polls the queue, and reloads the page the moment the
  * run finishes, so the new briefing appears without a click.
  */
@@ -42,6 +43,7 @@ export default function BriefStatus({
   failed,
   runningSince,
   initial,
+  checkedAt,
 }: {
   id: string
   tracked: boolean
@@ -54,6 +56,8 @@ export default function BriefStatus({
   failed: { at: string; error: string } | null
   runningSince: string | null
   initial: Status
+  /** When Orbit last read this venture's repos, so a quiet page reads as quiet, not stalled. */
+  checkedAt: string | null
 }) {
   const router = useRouter()
   const [status, setStatus] = useState<Status>(initial)
@@ -136,6 +140,11 @@ export default function BriefStatus({
       {briefAt && newEvents > 0 && !busy && (
         <span className="v-status-meta" data-tone="time" title={`${plural(newEvents, "event", "events")} since this briefing`}>
           new activity since
+        </span>
+      )}
+      {tracked && checkedAt && (
+        <span className="v-status-meta" title="Orbit reads your repos for new commits every minute">
+          commits checked {sinceText(checkedAt, clock)}
         </span>
       )}
       {failed && !busy && (
