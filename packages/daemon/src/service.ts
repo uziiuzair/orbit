@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { request } from "node:http"
 import { join } from "node:path"
 import { orbitHome, packageRoot } from "@orbit/db"
 import { loadConfig } from "./config.ts"
@@ -203,14 +204,29 @@ export function removeService(kind: ServiceKind, run: Run = realRun, home?: stri
   return had
 }
 
-/** True when something answers HTTP on Orbit's port. */
-export async function webAnswers(port: number = loadConfig().port, timeoutMs = 1_500): Promise<boolean> {
-  try {
-    await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual" })
-    return true
-  } catch {
-    return false
-  }
+/**
+ * True when something answers HTTP on Orbit's port.
+ *
+ * Probes with `node:http`, not `fetch`. Node 24's bundled undici calls
+ * `socket.setTypeOfService` before the first write, and when the connection is reset
+ * between connect and that write (a server mid-restart, exactly what `orbit restart`
+ * polls against) macOS answers EINVAL, which undici throws as an uncaught exception
+ * rather than rejecting the promise (nodejs/undici#6075). `http.request` never sets
+ * the socket option, so every failure here arrives on the `error` event.
+ */
+export function webAnswers(port: number = loadConfig().port, timeoutMs = 1_500): Promise<boolean> {
+  return new Promise((resolve) => {
+    const req = request(
+      { host: "127.0.0.1", port, path: "/", method: "HEAD", timeout: timeoutMs },
+      (res) => {
+        res.resume()
+        resolve(true)
+      }
+    )
+    req.on("timeout", () => req.destroy())
+    req.on("error", () => resolve(false))
+    req.end()
+  })
 }
 
 /** Polls until the web server answers or `ms` runs out. */
