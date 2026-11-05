@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { AgentTrigger } from "@orbit/db"
-import { BriefingQueue, QUIET_MS } from "./queue.ts"
+import { BriefingQueue, MAX_RETRIES, QUIET_MS } from "./queue.ts"
 
 const MIN = 60_000
 
@@ -168,5 +168,65 @@ describe("BriefingQueue", () => {
     expect(h.calls).toHaveLength(2)
     expect(q.status("dig:01ISSUE")).toBe("idle")
     expect(h.peak()).toBe(1)
+  })
+})
+
+describe("BriefingQueue retries", () => {
+  const counted = (result: () => unknown) => {
+    const calls: Array<[string, AgentTrigger]> = []
+    const q = new BriefingQueue(
+      async (id, t) => {
+        calls.push([id, t])
+        return result()
+      },
+      Date.now,
+      () => {},
+    )
+    return { calls, q }
+  }
+
+  it("tries a run that never reached the model again, a quiet period later, up to the limit", async () => {
+    const { calls, q } = counted(() => ({ status: "failed", retry: true }))
+    q.enqueue("a", "nightly")
+    await vi.advanceTimersByTimeAsync(QUIET_MS - 1)
+    expect(calls).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(calls).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(QUIET_MS * 10)
+    expect(calls).toHaveLength(1 + MAX_RETRIES)
+  })
+
+  it("tries again after the watchdog rejects", async () => {
+    const { calls, q } = counted(() => {
+      throw new Error("did not finish")
+    })
+    q.enqueue("a", "nightly")
+    await vi.advanceTimersByTimeAsync(QUIET_MS)
+    expect(calls).toHaveLength(2)
+  })
+
+  it("does not retry a run that failed after reaching the model, or a Dig", async () => {
+    const failed = counted(() => ({ status: "failed" }))
+    failed.q.enqueue("a", "nightly")
+    await vi.advanceTimersByTimeAsync(QUIET_MS * 2)
+    expect(failed.calls).toHaveLength(1)
+    const dig = counted(() => ({ status: "failed", retry: true }))
+    dig.q.dig("i1")
+    await vi.advanceTimersByTimeAsync(QUIET_MS * 2)
+    expect(dig.calls).toHaveLength(1)
+  })
+
+  it("gives a venture a fresh allowance once a run settles without needing one", async () => {
+    let outcome: unknown = { retry: true }
+    const { calls, q } = counted(() => outcome)
+    q.enqueue("a", "nightly")
+    await vi.advanceTimersByTimeAsync(QUIET_MS)
+    outcome = { status: "ok" }
+    await vi.advanceTimersByTimeAsync(QUIET_MS)
+    expect(calls).toHaveLength(3)
+    outcome = { retry: true }
+    q.enqueue("a", "nightly")
+    await vi.advanceTimersByTimeAsync(QUIET_MS * 10)
+    expect(calls).toHaveLength(4 + MAX_RETRIES)
   })
 })

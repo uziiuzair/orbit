@@ -126,6 +126,7 @@ export function readLeftOff(now: Date = new Date()): LeftOff | VenturesError | n
       return leftOffEntry(
         { id: d.id, name: names.get(d.id) ?? d.id, last_ts: d.last_ts, events: d.events },
         row && valid ? { created_at: row.created_at, valid } : null,
+        readRuns(db, d.id, row?.created_at ?? null).failed !== null,
       )
     })
     return { date: day.date, label: dayLabel(day.date, localDay(now)), entries }

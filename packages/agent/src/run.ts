@@ -71,15 +71,18 @@ const GMAIL_DENIED = [
 /**
  * Every other MCP server seen on the founder's machine (task 14), denied as a whole. The
  * set changes as servers are added; the adapter kills any run whose tool list holds
- * something outside ALLOWED_TOOLS, so a server missing here fails the run instead of
- * reaching the model. Add it here when that happens.
+ * something outside ALLOWED_TOOLS before the model's first turn, then starts again with
+ * those tools denied. A server missing here costs a few seconds, so add it when convenient.
  */
 export const OTHER_MCP_SERVERS = [
   "mcp__ai-continuum",
   "mcp__claude_ai_Claude_Docs",
   "mcp__claude_ai_Figma",
   "mcp__claude_ai_Google_Calendar",
+  "mcp__claude_ai_Google_Docs",
   "mcp__claude_ai_Google_Drive",
+  "mcp__claude_ai_Google_Sheets",
+  "mcp__claude_ai_Google_Slides",
   "mcp__claude_ai_Notion",
   "mcp__claude-in-chrome",
   "mcp__ide",
@@ -127,7 +130,7 @@ export async function runBriefing(
   ventureId: string,
   trigger: AgentTrigger,
   deps: { runAgent?: typeof runClaudeAgent; now?: Date } = {},
-): Promise<{ status: BriefingStatus; runId: string; error?: string }> {
+): Promise<{ status: BriefingStatus; runId: string; error?: string; retry?: boolean }> {
   const runAgent = deps.runAgent ?? runClaudeAgent
   const now = deps.now ?? new Date()
   const config = loadConfig()
@@ -177,7 +180,7 @@ export async function runBriefing(
         ...(config.agent.maxBudgetUsd !== null ? { maxBudgetUsd: config.agent.maxBudgetUsd } : {}),
       })
       keepRunOutput(db, runId, join(dir, `agent-${venture.id}-${runId}.jsonl`), result)
-      if (!result.ok) return fail(result.error ?? "the agent run failed", result)
+      if (!result.ok) return { ...fail(result.error ?? "the agent run failed", result), ...(result.transient ? { retry: true } : {}) }
 
       const read = readRun(db, runId, result.json)
       const rows = read.rows

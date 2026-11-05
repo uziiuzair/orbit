@@ -317,6 +317,7 @@ h1, h2, h3 {
 }
 
 .lo-entry[data-state="pending"] .lo-did { color: var(--tx-3); font-style: italic; }
+.lo-entry[data-state="failed"] .lo-did { color: var(--tx-2); font-style: italic; }
 
 .lo-run,
 .lo-next-label {

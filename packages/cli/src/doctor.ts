@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from "node:child_process"
 import { existsSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { dbPath, open, orbitHome, packageRoot } from "@orbit/db"
+import { dbPath, failingBriefings, open, orbitHome, packageRoot, rfc3339, type DB } from "@orbit/db"
 import { loadVentures, venturesPath } from "@orbit/attribute"
 import { loadConfig, serviceKind, serviceState, type Run, type ServiceKind } from "@orbit/daemon"
 import { loadToken } from "@orbit/collectors"
@@ -92,6 +92,25 @@ export function serviceCheck(kind: ServiceKind | null = serviceKind(), run?: Run
   return { name, ok: false, detail: `installed but not running; see ${join(orbitHome(), "out", "service.err.log")}` }
 }
 
+function briefingCheckOpen(): Check {
+  const db = open()
+  try {
+    return briefingCheck(db)
+  } finally {
+    db.close()
+  }
+}
+
+/** Everything above can be healthy while every briefing fails; this is what says so. */
+export function briefingCheck(db: DB, now: Date = new Date()): Check {
+  const name = "recent briefings"
+  const failing = failingBriefings(db, rfc3339(new Date(now.getTime() - 7 * 86_400_000)))
+  const first = failing[0]
+  if (!first) return { name, ok: true, detail: "none failing" }
+  const why = (first.error ?? `the run ended ${first.status}`).split("\n")[0]!.slice(0, 120)
+  return { name, ok: false, detail: `${failing.length} failing; ${first.venture_id}: ${why}` }
+}
+
 export async function doctor(): Promise<Check[]> {
   return [
     check("node >= 22", () => {
@@ -135,6 +154,7 @@ export async function doctor(): Promise<Check[]> {
       return "ok"
     }),
     ...(await claudeChecks()),
+    existsSync(dbPath()) ? briefingCheckOpen() : { name: "recent briefings", ok: true, detail: "no database yet" },
     // Without it the agent's exec tool still runs, but only behind the command policy.
     sandboxCheck(),
     serviceCheck(),

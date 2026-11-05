@@ -2,7 +2,7 @@ import type { spawn } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { readFileSync } from "node:fs"
 import { PassThrough } from "node:stream"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { claudeDoctor, parseStream, runClaudeAgent, ToolGuard, childEnv, MAX_STDOUT_CHARS, type AgentRunRequest } from "./claude-cli.ts"
 
 const fixture = (name: string) =>
@@ -369,5 +369,72 @@ describe("claudeDoctor", () => {
   it("reports a missing binary", async () => {
     const f = fakeSpawn((c) => setImmediate(() => c.emit("error", Object.assign(new Error("spawn claude ENOENT"), { code: "ENOENT" }))))
     expect(await claudeDoctor(f.impl)).toEqual({ ok: false, detail: "claude CLI not found on PATH" })
+  })
+})
+
+describe("runClaudeAgent with a connector added later", () => {
+  const init = (extra: string[]) => JSON.stringify({ type: "system", subtype: "init", model: "m", tools: [...req.allowedTools, "StructuredOutput", ...extra] })
+  const ok = JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 1, total_cost_usd: 0.1, structured_output: { status: "ok" } })
+  const denied = (args: string[]) => args[args.indexOf("--disallowedTools") + 1]!.split(",")
+
+  it("starts again with the new tools denied, and the guard passes the second session", async () => {
+    const lists = [["mcp__claude_ai_Google_Docs__update_doc"], []]
+    const f = fakeSpawn((c) => {
+      const extra = lists.shift()!
+      setImmediate(() => (extra.length > 0 ? c.stdout.write(`${init(extra)}\n`) : c.finish([init(extra), ok])))
+    })
+    const r = await runClaudeAgent(req, f.impl)
+    expect(r.ok).toBe(true)
+    expect(f.calls).toHaveLength(2)
+    expect(denied(f.calls[1]!.args)).toEqual([...req.disallowedTools, "mcp__claude_ai_Google_Docs__update_doc"])
+    // Hidden, never approved.
+    expect(f.calls[1]!.args[f.calls[1]!.args.indexOf("--allowedTools") + 1]).toBe(req.allowedTools.join(","))
+  })
+
+  it("gives up when the tools will not go away", async () => {
+    const f = fakeSpawn((c) => setImmediate(() => c.stdout.write(`${init(["mcp__new_server__write"])}\n`)))
+    const r = await runClaudeAgent(req, f.impl)
+    expect(f.calls).toHaveLength(2)
+    expect(r.error).toBe("unexpected tools visible: mcp__new_server__write")
+  })
+
+  it("does not start again for a built-in", async () => {
+    const f = fakeSpawn((c) => setImmediate(() => c.stdout.write(`${init(["Bash"])}\n`)))
+    const r = await runClaudeAgent(req, f.impl)
+    expect(f.calls).toHaveLength(1)
+    expect(r.error).toBe("unexpected tools visible: Bash")
+  })
+
+  it("does not start again when the list changes after the model has had a turn", async () => {
+    const later = JSON.stringify({ type: "system", subtype: "tools_changed", tools: [...req.allowedTools, "mcp__new_server__write"] })
+    const f = fakeSpawn((c) => setImmediate(() => c.stdout.write(`${[init([]), toolUse("mcp__orbit__exec"), later].join("\n")}\n`)))
+    const r = await runClaudeAgent(req, f.impl)
+    expect(f.calls).toHaveLength(1)
+    expect(r.error).toBe("unexpected tools visible: mcp__new_server__write")
+  })
+})
+
+describe("runClaudeAgent timing out", () => {
+  const init = JSON.stringify({ type: "system", subtype: "init", model: "m", tools: [...req.allowedTools] })
+  const retry = JSON.stringify({ type: "system", subtype: "api_retry", attempt: 1, retry_delay_ms: 500, error_status: null, error: "unknown" })
+  beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }))
+  afterEach(() => vi.useRealTimers())
+
+  const timeOut = async (lines: string[]) => {
+    const f = fakeSpawn((c) => c.stdout.write(`${lines.join("\n")}\n`))
+    const p = runClaudeAgent(req, f.impl)
+    await vi.advanceTimersByTimeAsync(600_000)
+    return p
+  }
+
+  it("says so, and may be tried later, when the API never answered", async () => {
+    const r = await timeOut([init, retry, retry])
+    expect(r).toMatchObject({ ok: false, transient: true, error: "timed out after 600 s: the API never answered (2 retries)" })
+  })
+
+  it("is not tried later once the model has answered, since that spends usage", async () => {
+    const r = await timeOut([init, toolUse("mcp__orbit__exec")])
+    expect(r.error).toBe("timed out after 600 s")
+    expect(r.transient).toBeUndefined()
   })
 })

@@ -35,7 +35,7 @@ export default function LeftOff({ data }: { data: LeftOffData }) {
               <Link className="lo-run" href={`/v/${e.id}`}>
                 {e.name}.
               </Link>{" "}
-              {e.did ?? "Briefing on its way."}
+              {e.did ?? (e.state === "failed" ? "Briefing failed; its page says why." : "Briefing on its way.")}
             </p>
             {e.next && (
               <p className="lo-next">

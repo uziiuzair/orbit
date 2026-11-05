@@ -15,8 +15,9 @@ export interface LeftOffEntry {
   /**
    * brief: the briefing's own left_off. headline: a fresh briefing without one, so its
    * headline and first waiting item stand in. pending: no briefing has caught up yet.
+   * failed: none has caught up, and the newest try did not work.
    */
-  state: "brief" | "headline" | "pending"
+  state: "brief" | "headline" | "pending" | "failed"
   did: string | null
   next: string | null
 }
@@ -61,13 +62,15 @@ export function leftOffHeadline(label: string, count: number): { before: string;
 export function leftOffEntry(
   v: { id: string; name: string; last_ts: string; events: number },
   brief: { created_at: string; valid: ValidBriefing } | null,
+  failed = false,
 ): LeftOffEntry {
   const base = { id: v.id, name: v.name, last_ts: v.last_ts, events: v.events }
+  const waiting = { ...base, state: failed ? ("failed" as const) : ("pending" as const), did: null, next: null }
   // A briefing from before the day's last event is about an earlier day.
-  if (!brief || Date.parse(brief.created_at) < Date.parse(v.last_ts)) return { ...base, state: "pending", did: null, next: null }
+  if (!brief || Date.parse(brief.created_at) < Date.parse(v.last_ts)) return waiting
   const lo = brief.valid.left_off
   if (lo?.did.text) return { ...base, state: "brief", did: lo.did.text, next: lo.next?.text || null }
   const did = brief.valid.headline.text || null
-  if (!did) return { ...base, state: "pending", did: null, next: null }
+  if (!did) return waiting
   return { ...base, state: "headline", did, next: brief.valid.waiting_on_you[0]?.title || null }
 }
