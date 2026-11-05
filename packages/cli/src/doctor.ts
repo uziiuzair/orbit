@@ -92,15 +92,6 @@ export function serviceCheck(kind: ServiceKind | null = serviceKind(), run?: Run
   return { name, ok: false, detail: `installed but not running; see ${join(orbitHome(), "out", "service.err.log")}` }
 }
 
-function briefingCheckOpen(): Check {
-  const db = open()
-  try {
-    return briefingCheck(db)
-  } finally {
-    db.close()
-  }
-}
-
 /** Everything above can be healthy while every briefing fails; this is what says so. */
 export function briefingCheck(db: DB, now: Date = new Date()): Check {
   const name = "recent briefings"
@@ -154,7 +145,18 @@ export async function doctor(): Promise<Check[]> {
       return "ok"
     }),
     ...(await claudeChecks()),
-    existsSync(dbPath()) ? briefingCheckOpen() : { name: "recent briefings", ok: true, detail: "no database yet" },
+    // Through check(): a native module that will not load must reach the hint above, not throw.
+    check("recent briefings", () => {
+      if (!existsSync(dbPath())) return "no database yet"
+      const db = open()
+      try {
+        const c = briefingCheck(db)
+        if (!c.ok) throw new Error(c.detail)
+        return c.detail
+      } finally {
+        db.close()
+      }
+    }),
     // Without it the agent's exec tool still runs, but only behind the command policy.
     sandboxCheck(),
     serviceCheck(),
