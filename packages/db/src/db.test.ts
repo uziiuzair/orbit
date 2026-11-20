@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import Database from "better-sqlite3"
-import { cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -148,6 +148,60 @@ describe("db", () => {
     const o = orbitData(db, { now: new Date("2026-10-27T00:00:00Z") })
     expect(o.ventures.find((v) => v.id === "arlo")).toMatchObject({ last_ts: "2026-10-10T10:00:00Z", first_ts: "2026-10-10T10:00:00Z", events_7d: 3, events_total: 4 })
     expect(o.edges).toEqual([])
+  })
+})
+
+describe("two writers", () => {
+  // The daemon, the web server, the CLI and each briefing's tool server all write to one
+  // file. A write transaction that opens with a read holds a snapshot; if another
+  // connection commits before its first write, SQLite refuses the upgrade at once with
+  // "database is locked", and no busy timeout applies. This is the collect stage's
+  // failure, reproduced through ingestEvents: the body getter runs after its read and
+  // before its write, which is where the other writer got in.
+  it("ingestEvents survives another connection writing mid-transaction", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "orbit-lock-"))
+    try {
+      const file = join(tmp, "t.sqlite")
+      const db = open(file)
+      const other = new Database(file, { timeout: 0 })
+      let otherWaited = false
+      const event = {
+        ...commit("a1", "2026-10-24T09:00:00Z"),
+        get body() {
+          try {
+            other.prepare("INSERT INTO sync_state (source, cursor) VALUES ('other', 'x')").run()
+          } catch (e) {
+            otherWaited = /database is locked/.test((e as Error).message)
+          }
+          return "body"
+        },
+      }
+      expect(ingestEvents(db, [event])).toEqual({ inserted: 1, updated: 0 })
+      // The write lock was taken up front, so the other writer is the one that waits.
+      expect(otherWaited).toBe(true)
+      other.close()
+      db.close()
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("write transactions", () => {
+  it("all go through writeTx", () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..")
+    const offenders: string[] = []
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        if (e.name === "node_modules" || e.name.startsWith(".") || e.name === "dist") continue
+        const p = join(dir, e.name)
+        if (e.isDirectory()) walk(p)
+        else if (/\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) && /\.transaction\(/.test(readFileSync(p, "utf8").replace(/^\s*(\/\/|\*).*$/gm, ""))) offenders.push(p.slice(root.length + 1))
+      }
+    }
+    walk(join(root, "packages"))
+    walk(join(root, "apps"))
+    expect(offenders).toEqual(["packages/db/src/open.ts"])
   })
 })
 

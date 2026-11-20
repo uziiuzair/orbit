@@ -1,5 +1,5 @@
 import { ulid } from "ulid"
-import type { DB } from "./open.ts"
+import { writeTx, type DB } from "./open.ts"
 import { rfc3339 } from "./paths.ts"
 
 export interface IssueInput {
@@ -125,13 +125,13 @@ export function recordIssues(
     })
   }
 
-  return db.transaction(() => {
+  return writeTx(db, () => {
     const facts = input.facts ? record(input.facts, "facts", "facts") : []
     const agent = input.agent ? record(input.agent, "agent", input.source) : []
     if (input.facts) resolveMissing("facts", facts)
     if (input.agent) resolveMissing("agent", agent)
     return { facts, agent }
-  })()
+  })
 }
 
 export function openAgentIssues(db: DB, ventureId: string, limit: number = DEFAULT_OPEN_LIMIT): IssueRow[] {

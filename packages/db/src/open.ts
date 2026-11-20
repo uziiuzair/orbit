@@ -28,6 +28,18 @@ export function openReadonly(file: string = dbPath()): DB {
   return db
 }
 
+/**
+ * Run a write transaction. BEGIN IMMEDIATE takes the write lock before the first
+ * statement, so a second writer waits out better-sqlite3's busy timeout. A plain BEGIN
+ * that reads first and writes second fails at once with "database is locked" whenever
+ * another connection commits in between, and the daemon, the web server, the CLI and
+ * each briefing's tool server all write to this file. Every write goes through here;
+ * nothing else may call db.transaction.
+ */
+export function writeTx<T>(db: DB, fn: () => T): T {
+  return db.transaction(fn).immediate()
+}
+
 export function migrate(db: DB, dir: string = assetPath("migrations")): string[] {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_version (
     version    INTEGER PRIMARY KEY,
@@ -45,14 +57,14 @@ export function migrate(db: DB, dir: string = assetPath("migrations")): string[]
     const version = Number(f.slice(0, 3))
     if (applied.has(version)) continue
     const sql = readFileSync(join(dir, f), "utf8")
-    db.transaction(() => {
+    writeTx(db, () => {
       db.exec(sql)
       db.prepare("INSERT INTO schema_version (version, name, applied_at) VALUES (?, ?, ?)").run(
         version,
         f,
         rfc3339()
       )
-    })()
+    })
     ran.push(f)
   }
   return ran

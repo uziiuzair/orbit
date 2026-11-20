@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { attribute, finishRun, outDir, startRun, syncVentures, unattributedEvents, utcDate, type DB, type EventRow } from "@orbit/db"
+import { attribute, finishRun, outDir, startRun, syncVentures, unattributedEvents, utcDate, writeTx, type DB, type EventRow } from "@orbit/db"
 import { buildLadder, loadVentures, type VentureConfig } from "@orbit/attribute"
 import { collectGa, collectGit, loadToken } from "@orbit/collectors"
 
@@ -64,14 +64,14 @@ export function reattributeVenture(db: DB, ventures: VentureConfig[]): number {
     )
     .all() as (EventRow & { current_venture: string })[]
   let changed = 0
-  db.transaction(() => {
+  writeTx(db, () => {
     for (const row of live) {
       const a = ladder.decide(row)
       if (a.venture_id === row.current_venture) continue
       attribute(db, { event_id: row.event_id, ...a })
       changed++
     }
-  })()
+  })
   return changed
 }
 
@@ -97,13 +97,13 @@ async function execute(
       const ladder = buildLadder(ctx.ventures)
       const counts: Record<string, number> = {}
       const pending = unattributedEvents(ctx.db)
-      ctx.db.transaction(() => {
+      writeTx(ctx.db, () => {
         for (const e of pending) {
           const a = ladder.decide(e)
           attribute(ctx.db, { event_id: e.event_id, ...a })
           counts[a.venture_id] = (counts[a.venture_id] ?? 0) + 1
         }
-      })()
+      })
       return { stage, status: "ok", summary: { attributed: pending.length, by_venture: counts } }
     }
     case "snapshot": {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { ulid } from "ulid"
-import type { DB } from "./open.ts"
+import { writeTx, type DB } from "./open.ts"
 import { rfc3339 } from "./paths.ts"
 
 /** An event as a collector produces it, before it has an id. */
@@ -46,7 +46,7 @@ export function ingestEvents(db: DB, events: EventInput[]): { inserted: number; 
   let inserted = 0
   let updated = 0
   const observed_at = rfc3339()
-  db.transaction(() => {
+  writeTx(db, () => {
     for (const e of events) {
       const payload = JSON.stringify(e.payload)
       const had = exists.get(e.source, e.source_ref) !== undefined
@@ -67,7 +67,7 @@ export function ingestEvents(db: DB, events: EventInput[]): { inserted: number; 
       })
       if (r.changes > 0) had ? updated++ : inserted++
     }
-  })()
+  })
   return { inserted, updated }
 }
 
@@ -98,7 +98,7 @@ export interface Attribution {
  * than deleted: corrections are history (D9).
  */
 export function attribute(db: DB, a: Attribution, now: Date = new Date()): void {
-  db.transaction(() => {
+  writeTx(db, () => {
     // decided_at has one-second resolution and is half of the primary key. A
     // decision in the same second as the live one would otherwise skip the
     // supersede and overwrite it, so it is nudged to the next second: a
@@ -117,7 +117,7 @@ export function attribute(db: DB, a: Attribution, now: Date = new Date()): void 
       `INSERT INTO event_ventures (event_id, venture_id, confidence, method, rule_id, decided_at)
        VALUES (?, ?, ?, ?, ?, ?)`
     ).run(a.event_id, a.venture_id, a.confidence, a.method, a.rule_id, decided_at)
-  })()
+  })
 }
 
 export interface VentureUpsert {
@@ -135,9 +135,9 @@ export function syncVentures(db: DB, ventures: VentureUpsert[]): void {
      ON CONFLICT(id) DO UPDATE SET name = excluded.name, status = excluded.status,
        url = excluded.url, folder_glob = excluded.folder_glob`
   )
-  db.transaction(() => {
+  writeTx(db, () => {
     for (const v of ventures) stmt.run(v.id, v.name, v.status, v.url ?? null, v.folders.join(","))
-  })()
+  })
 }
 
 export interface SyncState {
@@ -217,7 +217,7 @@ export function upsertSnapshots(db: DB, rows: SnapshotInput[]): { inserted: numb
   const exists = db.prepare("SELECT 1 FROM metric_snapshot WHERE venture_id = ? AND metric = ? AND captured_at = ?").pluck()
   let inserted = 0
   let updated = 0
-  db.transaction(() => {
+  writeTx(db, () => {
     for (const r of rows) {
       if (exists.get(r.venture_id, r.metric, r.captured_at) !== undefined) updated++
       else inserted++
@@ -232,6 +232,6 @@ export function upsertSnapshots(db: DB, rows: SnapshotInput[]): { inserted: numb
         provenance: JSON.stringify(r.provenance),
       })
     }
-  })()
+  })
   return { inserted, updated }
 }

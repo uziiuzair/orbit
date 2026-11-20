@@ -99,6 +99,9 @@ Found 2026-11-05: `orbit restart` on Node 24.19 (macOS) died with an uncaught `s
 ## D21 Briefing failures heal when they can and show when they cannot
 A connector added on claude.ai no longer stops briefings: the guard still kills any session showing a tool outside the allowlist before the model's first turn, then the adapter starts again with those exact MCP tools denied. It only ever hides tools; a list that changes mid-run or an unexpected built-in stays a refusal. A run that timed out before the model answered (the Mac slept, the network dropped) is tried again up to three times, 20 minutes apart. Anything still failing shows as "Briefing failed" on the home page and fails `orbit doctor`, so "Briefing on its way" only ever means on its way.
 
+## D22 Every write transaction takes the lock first
+Found 2026-11-20: the collect stage failed about once a day with `database is locked`, in under a second. The daemon, the web server, the CLI and each briefing's tool server write to one file. A plain `BEGIN` that reads and then writes holds a snapshot; if another connection commits before its first write, SQLite refuses the upgrade at once and the busy timeout never applies. `writeTx` in `packages/db/src/open.ts` opens with `BEGIN IMMEDIATE`, so a second writer waits instead. All write transactions go through it, and a test fails if `db.transaction` appears anywhere else.
+
 ## Open questions (verify at build time)
 - Claude Code `-p` structured output flag and envelope field names on the installed version.
 - Codex `exec --output-schema` and JSONL event names on the installed version.

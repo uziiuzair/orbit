@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { ulid } from "ulid"
-import type { DB } from "./open.ts"
+import { writeTx, type DB } from "./open.ts"
 import { rfc3339 } from "./paths.ts"
 
 export type AgentTrigger = "activity" | "nightly" | "weekly" | "manual" | "dig"
@@ -83,12 +83,12 @@ export function recordObservation(db: DB, runId: string, tool: string, input: un
   const id = ulid()
   const hash = createHash("sha256").update(output).digest("hex")
   const inputJson = JSON.stringify(input) ?? "null"
-  db.transaction(() => {
+  writeTx(db, () => {
     const seq = db.prepare("SELECT COALESCE(MAX(seq), 0) + 1 FROM observation WHERE run_id = ?").pluck().get(runId) as number
     db.prepare(
       "INSERT INTO observation (id, run_id, seq, tool, input, output, output_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     ).run(id, runId, seq, tool, inputJson, capBytes(output, OUTPUT_CAP_BYTES), hash, rfc3339())
-  }).immediate()
+  })
   return id
 }
 
@@ -177,7 +177,7 @@ export function failingBriefings(db: DB, since: string): Array<{ venture_id: str
  * Returns the number of rows deleted.
  */
 export function pruneObservations(db: DB): number {
-  return db.transaction(() => {
+  return writeTx(db, () => {
     const keep = new Set<string>()
     const ventures = db
       .prepare("SELECT venture_id FROM agent_run UNION SELECT venture_id FROM brief")
@@ -209,7 +209,7 @@ export function pruneObservations(db: DB): number {
       if (!keep.has(id)) n += del.run(id).changes
     }
     return n
-  })()
+  })
 }
 
 /** Every observation_id a validated result cites, wherever it sits in the shape. */
