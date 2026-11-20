@@ -3,6 +3,9 @@ import type { AgentTrigger } from "@orbit/db"
 /** Quiet time after a venture's last new event before its briefing is prepared. */
 export const QUIET_MS = 20 * 60_000
 
+/** Tries after a run that never reached the model, one quiet period apart. */
+export const MAX_RETRIES = 3
+
 export type QueueStatus = "idle" | "queued" | "running"
 
 /** Queue keys for Digs; anything else is a venture id. */
@@ -17,10 +20,13 @@ export const DIG_PREFIX = "dig:"
  * design: nothing is promised across a restart, the nightly job finds stale briefs again.
  * Digs share the queue under "dig:<issue id>" keys: a click beats a background trigger,
  * so a waiting Dig runs next, but never stops a run already going.
+ * A briefing that could not reach the model (the Mac slept, the network dropped) is
+ * tried again after a quiet period rather than waiting for new work or the nightly job.
  */
 export class BriefingQueue {
   private readonly waiting = new Map<string, AgentTrigger>()
   private readonly quiet = new Map<string, { timer: NodeJS.Timeout; due: number }>()
+  private readonly retries = new Map<string, number>()
   private running: string | null = null
 
   constructor(
@@ -95,10 +101,27 @@ export class BriefingQueue {
     this.running = id
     void Promise.resolve()
       .then(() => this.run(id, trigger))
-      .catch((e) => this.onError(id, e))
+      .then((r) => this.settled(id, typeof r === "object" && r !== null && "retry" in r && r.retry === true))
+      .catch((e) => {
+        this.onError(id, e)
+        // The watchdog lands here when a run outlives a sleeping Mac.
+        this.settled(id, true)
+      })
       .finally(() => {
         this.running = null
         this.pump()
       })
+  }
+
+  private settled(id: string, retry: boolean): void {
+    if (id.startsWith(DIG_PREFIX)) return
+    const tries = this.retries.get(id) ?? 0
+    if (!retry || tries >= MAX_RETRIES) {
+      this.retries.delete(id)
+      return
+    }
+    if (this.quiet.has(id) || this.waiting.has(id)) return
+    this.retries.set(id, tries + 1)
+    this.arm(id, this.clock() + QUIET_MS)
   }
 }

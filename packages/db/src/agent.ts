@@ -156,6 +156,22 @@ export function lastSuccessfulRun(db: DB, ventureId: string): AgentRunRow | null
 }
 
 /**
+ * Ventures whose newest finished briefing run since `since` did not end ok, newest first.
+ * Digs have their own panel and are left out; a venture gone quiet ages out of the list.
+ */
+export function failingBriefings(db: DB, since: string): Array<{ venture_id: string; status: string; error: string | null }> {
+  return db
+    .prepare(
+      `SELECT venture_id, status, error FROM (
+         SELECT venture_id, status, error, started_at,
+                ROW_NUMBER() OVER (PARTITION BY venture_id ORDER BY started_at DESC, id DESC) n
+         FROM agent_run WHERE trigger != 'dig' AND status != 'running' AND started_at >= ?
+       ) WHERE n = 1 AND status != 'ok' ORDER BY started_at DESC`
+    )
+    .all(since) as Array<{ venture_id: string; status: string; error: string | null }>
+}
+
+/**
  * Retention: keep what each venture's latest brief cites, what each issue's latest
  * Dig cites, and everything from each venture's last few runs; delete the rest.
  * Returns the number of rows deleted.

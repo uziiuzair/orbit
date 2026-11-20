@@ -42,6 +42,9 @@ import { spawn } from "node:child_process"
 // user added later) would otherwise go unnoticed. A run with no init, a malformed one,
 // or model events before it is refused too, as is any tool_use outside the allowlist.
 // allowedTools must name tools: a bare server entry would approve its write tools.
+// A connector the founder adds later refuses a run before the model gets a turn, so
+// runClaudeAgent starts again with those exact MCP tools denied (toolsToHide). The new
+// session passes the same guard; nothing is ever approved this way, only hidden.
 //
 // Gmail connector visibility (the session's tool list is the init event's `tools`)
 // - With --strict-mcp-config the claude.ai connectors are NOT loaded: tools were only
@@ -79,6 +82,8 @@ import { spawn } from "node:child_process"
 //   error (unknown model) is subtype "success" with is_error:true and the message in
 //   `result`, so failure is read from is_error, never from subtype. Exit code is 1 on
 //   either.
+// - {type:"system", subtype:"api_retry", attempt, retry_delay_ms, error_status, error}:
+//   the CLI could not reach the API and is waiting to try again (seen on 2.1.312).
 
 export interface AgentRunRequest {
   system: string
@@ -107,6 +112,8 @@ export interface AgentRunResult {
   cost_usd: number | null
   model: string | null
   error: string | null
+  /** The run timed out before the model answered at all, so trying later costs nothing. */
+  transient?: boolean
 }
 
 const NOT_FOUND = "claude CLI not found on PATH"
@@ -118,6 +125,10 @@ export const MAX_STDOUT_CHARS = 20 * 1024 * 1024
 // The CLI's own tool for --json-schema answers; its input is structured_output, not a
 // tool the agent used.
 const STRUCTURED_OUTPUT = "StructuredOutput"
+const UNEXPECTED_TOOLS = "unexpected tools visible: "
+// One start to find new connectors, one to confirm they are gone, one in case more
+// connected in between. Past that the refusal stands.
+const MAX_STARTS = 3
 
 type Json = Record<string, unknown>
 
@@ -141,7 +152,7 @@ export class ToolGuard {
       if (e.subtype !== "init" && !("tools" in e)) return null
       if (!Array.isArray(e.tools)) return `malformed ${String(e.subtype ?? "system")} event: tool list unverified`
       const extra = e.tools.map(String).filter((t) => !this.allowed.has(t))
-      if (extra.length > 0) return `unexpected tools visible: ${extra.join(", ")}`
+      if (extra.length > 0) return `${UNEXPECTED_TOOLS}${extra.join(", ")}`
       if (e.subtype === "init") this.initSeen = true
       return null
     }
@@ -309,10 +320,32 @@ export function childEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessE
 
 const refusedResult = (error: string): AgentRunResult => ({ ok: false, json: null, raw: "", tools: [], turns: 0, cost_usd: null, model: null, error })
 
+// The tools a refused run should start again without. Only a refusal that came before
+// any model event, and only MCP tools named in full: a list that changes mid-run, or an
+// unexpected built-in, stays a refusal.
+function toolsToHide(r: AgentRunResult, req: AgentRunRequest): string[] {
+  if (!r.error?.startsWith(UNEXPECTED_TOOLS)) return []
+  const events = r.raw.split("\n").map(parseLine)
+  if (events.some((e) => e?.type === "assistant" || e?.type === "user" || e?.type === "result")) return []
+  const known = new Set([...req.allowedTools, STRUCTURED_OUTPUT, ...req.disallowedTools])
+  const extra = new Set(events.flatMap((e) => (e?.type === "system" && Array.isArray(e.tools) ? e.tools.map(String) : [])).filter((t) => !known.has(t)))
+  return [...extra].every((t) => /^mcp__[^\s,]+__[^\s,]+$/.test(t)) ? [...extra] : []
+}
+
 export async function runClaudeAgent(req: AgentRunRequest, spawnImpl: typeof spawn = spawn): Promise<AgentRunResult> {
   const whole = wholeServerEntries(req.allowedTools)
   if (whole.length > 0) return refusedResult(`allowedTools must name tools, not whole servers: ${whole.join(", ")}`)
 
+  let current = req
+  for (let start = 1; ; start++) {
+    const r = await runOnce(current, spawnImpl)
+    const hide = start < MAX_STARTS ? toolsToHide(r, current) : []
+    if (hide.length === 0) return r
+    current = { ...current, disallowedTools: [...current.disallowedTools, ...hide] }
+  }
+}
+
+function runOnce(req: AgentRunRequest, spawnImpl: typeof spawn): Promise<AgentRunResult> {
   return new Promise((resolve) => {
     // detached makes the CLI the head of its own process group, so a kill also takes
     // down the MCP servers it started.
@@ -380,7 +413,13 @@ export async function runClaudeAgent(req: AgentRunRequest, spawnImpl: typeof spa
       const fail = (error: string) => resolve({ ...parse(lines), ok: false, json: null, error })
       if (spawnError) return fail(spawnError.code === "ENOENT" ? NOT_FOUND : spawnError.message)
       if (refused) return fail(refused)
-      if (timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)} s`)
+      if (timedOut) {
+        const events = lines.map(parseLine)
+        const answered = events.some((e) => e?.type === "assistant")
+        const retries = events.filter((e) => e?.type === "system" && e.subtype === "api_retry").length
+        const error = `timed out after ${Math.round(req.timeoutMs / 1000)} s${!answered && retries > 0 ? `: the API never answered (${retries} retries)` : ""}`
+        return resolve({ ...parse(lines), ok: false, json: null, error, ...(answered ? {} : { transient: true }) })
+      }
       if (code !== 0 && !lines.some((l) => parseLine(l)?.type === "result")) {
         const tail = stderr.trim().split("\n").slice(-5).join("\n")
         return fail(`claude exited with code ${code}${tail ? `: ${tail}` : ""}`)

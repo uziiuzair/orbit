@@ -46,6 +46,15 @@ describe("leftOffEntry", () => {
     expect(leftOffEntry(v, { created_at: "2026-10-26T09:00:00Z", valid: brief({}) })).toMatchObject({ state: "pending" })
   })
 
+  it("says failed, not on its way, when the newest try failed", () => {
+    expect(leftOffEntry(v, null, true)).toMatchObject({ state: "failed", did: null })
+    expect(leftOffEntry(v, { created_at: "2026-10-26T09:00:00Z", valid: brief({}) }, true)).toMatchObject({ state: "failed" })
+  })
+
+  it("keeps a briefing that covers the day even when a later try failed", () => {
+    expect(leftOffEntry(v, { created_at: "2026-10-27T00:06:48Z", valid: brief({}) }, true)).toMatchObject({ state: "headline" })
+  })
+
   it("falls back to a fresh briefing's headline and first waiting item when it has no left_off", () => {
     expect(leftOffEntry(v, { created_at: "2026-10-27T00:06:48Z", valid: brief({}) })).toMatchObject({
       state: "headline",

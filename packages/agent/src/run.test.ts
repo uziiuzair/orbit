@@ -269,6 +269,8 @@ describe("runBriefing", () => {
     }
     expect(q.disallowedTools).toContain("mcp__claude_ai_Notion")
     expect(q.disallowedTools).toContain("mcp__plugin_neon_neon")
+    // Connected on 2026-11-03; each holds write tools, and missing them failed every run.
+    for (const s of ["Docs", "Sheets", "Slides"]) expect(q.disallowedTools).toContain(`mcp__claude_ai_Google_${s}`)
     // Nothing is both allowed and denied, and no Gmail entry names the whole server.
     expect(q.allowedTools.filter((t) => q.disallowedTools.includes(t))).toEqual([])
     expect(q.disallowedTools).not.toContain("mcp__claude_ai_Gmail")

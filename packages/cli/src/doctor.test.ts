@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { rebuildHint, sandboxCheck, serviceCheck } from "./doctor.ts"
+import { finishAgentRun, open, startAgentRun } from "@orbit/db"
+import { briefingCheck, rebuildHint, sandboxCheck, serviceCheck } from "./doctor.ts"
 
 let base: string
 const saved = { ORBIT_PKG: process.env.ORBIT_PKG, ORBIT_REPO: process.env.ORBIT_REPO }
@@ -78,5 +79,30 @@ describe("serviceCheck", () => {
 
   it("passes where there is no service manager", () => {
     expect(serviceCheck(null).ok).toBe(true)
+  })
+})
+
+describe("briefingCheck", () => {
+  const run = (db: ReturnType<typeof open>, venture: string, status: "ok" | "failed", error?: string) =>
+    finishAgentRun(db, startAgentRun(db, venture, "nightly", "claude-cli"), { status, ...(error ? { error } : {}) })
+
+  it("passes with no runs, and when the newest run of each venture worked", () => {
+    const db = open(":memory:")
+    expect(briefingCheck(db)).toEqual({ name: "recent briefings", ok: true, detail: "none failing" })
+    run(db, "arlo", "failed", "boom")
+    run(db, "arlo", "ok")
+    expect(briefingCheck(db).ok).toBe(true)
+  })
+
+  it("fails naming how many ventures and why", () => {
+    const db = open(":memory:")
+    run(db, "arlo", "failed", "unexpected tools visible: mcp__x__y")
+    expect(briefingCheck(db)).toEqual({ name: "recent briefings", ok: false, detail: "1 failing; arlo: unexpected tools visible: mcp__x__y" })
+  })
+
+  it("lets old failures age out", () => {
+    const db = open(":memory:")
+    run(db, "arlo", "failed", "boom")
+    expect(briefingCheck(db, new Date(Date.now() + 8 * 86_400_000)).ok).toBe(true)
   })
 })
