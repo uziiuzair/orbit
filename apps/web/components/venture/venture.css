@@ -1,6 +1,6 @@
 /*
  * The venture page (docs/superpowers/specs/2026-10-27-venture-briefing-design.md,
- * "The venture page"), after the approved A + B mockup. Dayline grammar: no
+ * "The venture page"), after the approved A + B mockup. Midnight grammar: no
  * cards, hairlines and type scale for structure, the mood accent for the hot
  * phrase and the now-mark, the time accent for anything still open, the
  * settled accent for things resolved well. Every colour is a ground token or a
@@ -679,7 +679,7 @@
   border-radius: 12px;
   background: var(--bg);
   border: 1px solid color-mix(in srgb, var(--tx) 20%, transparent);
-  /* The Dayline shade: violet-tinted ink, weighed by the ground's --shade-a. */
+  /* The Midnight shade: ground-tinted ink, weighed by --shade-a. */
   box-shadow: 0 16px 34px -16px hsl(var(--shade) / calc(0.45 * var(--shade-a)));
   font-size: 12.5px;
   line-height: 1.45;
@@ -832,7 +832,7 @@
 .v-lane[data-hover] .v-lane-line,
 .v-lane:focus-visible .v-lane-line { stroke-width: 3; }
 
-/* Selection is weight, not glow (Dayline: no glow shadows). */
+/* Selection is weight, not glow (Midnight: no glow shadows). */
 .v-lane[data-selected] .v-lane-line { stroke-width: 3.5; }
 
 .v-lane[data-selected] .v-lane-end { stroke-width: 2.5; }

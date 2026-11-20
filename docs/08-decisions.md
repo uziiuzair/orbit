@@ -99,6 +99,9 @@ Found 2026-11-05: `orbit restart` on Node 24.19 (macOS) died with an uncaught `s
 ## D21 Briefing failures heal when they can and show when they cannot
 A connector added on claude.ai no longer stops briefings: the guard still kills any session showing a tool outside the allowlist before the model's first turn, then the adapter starts again with those exact MCP tools denied. It only ever hides tools; a list that changes mid-run or an unexpected built-in stays a refusal. A run that timed out before the model answered (the Mac slept, the network dropped) is tried again up to three times, 20 minutes apart. Anything still failing shows as "Briefing failed" on the home page and fails `orbit doctor`, so "Briefing on its way" only ever means on its way.
 
+## D23 The UI is Midnight, one fixed dark ground
+Founder direction (2026-11-20), replacing the Dayline half of D13. The sky, orb, weather and clock-following grounds are gone. `apps/web/app/midnight.css` declares one blue-black ground and its inks, hairlines, accent and lane colours on `:root`; every other stylesheet still reads only those tokens. The orbit dashboard and the editorial grammar stay: no cards, hairlines and type scale for structure, one accent. Orbit no longer tracks Arlo desktop's Dayline files.
+
 ## Open questions (verify at build time)
 - Claude Code `-p` structured output flag and envelope field names on the installed version.
 - Codex `exec --output-schema` and JSONL event names on the installed version.

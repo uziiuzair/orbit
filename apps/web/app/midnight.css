@@ -1,0 +1,62 @@
+/*
+ * Midnight: Orbit's colour system. One fixed ground, declared once on :root.
+ *
+ * It replaced Dayline (D23). There is no sky, no orb, no weather and nothing
+ * follows the clock, so a page looks the same at noon as at 3am. The grammar
+ * Dayline taught stays: no cards, hairlines and type scale for structure, one
+ * accent, and two inks anyone has to read.
+ *
+ * Tokens live on :root rather than on a wrapper so anything portalled to
+ * document.body resolves them too.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* The ground. A blue-black, not a neutral one: grey reads as an unlit screen. */
+  --bg: #0a0f1e;
+  background: var(--bg);
+
+  /* Inks. Contrast on --bg: --tx 16:1, --tx-2 8.6:1, --tx-3 4.6:1.
+     --tx-3 is a mark ink (a dot, a caret, a disabled glyph); anything anyone
+     has to read is --tx or --tx-2. A third level of quiet is size and weight. */
+  --tx: #e9edf7;
+  --tx-2: #a4aec6;
+  --tx-3: #727d98;
+
+  /* Hairlines are ink over the ground, so they are mixed from the ink. */
+  --ln: color-mix(in srgb, var(--tx) 11%, transparent);
+  --ln-2: color-mix(in srgb, var(--tx) 20%, transparent);
+
+  /* The accent: actions, the hot phrase, the now-mark and nothing else. */
+  --a: #8aa9ff;
+  --a-deep: #c2d2ff;
+  --a-soft: #17234a;
+  --a-ink: #0a0f1e;
+
+  /* Two meanings the accent never carries; properties of the data. Studio Ink. */
+  --a-time: #ffb600;      /* quiet, overdue, waiting */
+  --a-settled: #25e2a6;   /* resolved, and resolved well */
+
+  /* A shadow is the absence of light: darker than the ground, tinted toward it.
+     --shade-a scales every shadow alpha; a dark ground needs all of it. */
+  --shade: 226 50% 3%;
+  --shade-a: 1;
+
+  /* Paper for a document from somebody else. It is a sheet, not Orbit's surface. */
+  --sheet: #faf7f2;
+  --sheet-ink: #2d2d2d;
+
+  /* Lane colours for the venture page's lane map: Studio Ink at full strength. */
+  --lane-1: #9f85ff;
+  --lane-2: #25e2a6;
+  --lane-3: #02d8df;
+  --lane-4: #ff8b58;
+  --lane-5: #d36cff;
+  --lane-6: #ffb600;
+}
+
+body {
+  background: var(--bg);
+  color: var(--tx);
+}
