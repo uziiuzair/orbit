@@ -13,6 +13,7 @@ import {
   issueSightings,
   expandHome,
   lastWorkingDay,
+  recentWork,
   latestBrief,
   open,
   openReadonly,
@@ -42,7 +43,7 @@ import { suggestGaMapping } from "./ga-match.ts"
 import { fixPreviewSentence, historyLines, median, type HistoryLine } from "./issue-view.ts"
 import { factsToWaiting, mergeWaiting, sourceRefs, type SourceRef, type WaitingItem } from "./venture-view.ts"
 import { place, type Ring } from "./orbit-layout.ts"
-import { dayLabel, leftOffEntry, type LeftOff } from "./left-off.ts"
+import { dayLabel, LEFT_OFF_HOURS, leftOffEntry, type LeftOff } from "./left-off.ts"
 import { openWorktrees, ribbonLevels, rosterStatus, venturesError } from "./roster.ts"
 
 /**
@@ -107,9 +108,10 @@ export function readOrbit(): OrbitData | VenturesError | null {
 const localDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(d)
 
 /**
- * Where the founder left off: the tracked ventures they touched on their last working day
- * before today, each with what its briefing says about that day. Null without a ledger
- * or ventures.yml; `entries` empty when no tracked venture has any recent activity.
+ * Where the founder left off: the tracked ventures they touched in the last 36 hours, or
+ * on their last working day when that window is empty, each with what its briefing says.
+ * Null without a ledger or ventures.yml; `entries` empty when no tracked venture has any
+ * recent activity.
  */
 export function readLeftOff(now: Date = new Date()): LeftOff | VenturesError | null {
   const all = ventures()
@@ -118,9 +120,13 @@ export function readLeftOff(now: Date = new Date()): LeftOff | VenturesError | n
   const tracked = all.filter((v) => v.track)
   const names = new Map(tracked.map((v) => [v.id, v.name]))
   return withDb((db) => {
-    const day = lastWorkingDay(db, { now, ventureIds: tracked.map((v) => v.id) })
-    if (!day) return { date: "", label: "", entries: [] }
-    const entries = day.ventures.map((d) => {
+    const ventureIds = tracked.map((v) => v.id)
+    const recent = recentWork(db, { now, hours: LEFT_OFF_HOURS, ventureIds })
+    // Nothing in the window: fall back to the last day anything happened.
+    const day = recent.length > 0 ? null : lastWorkingDay(db, { now, ventureIds })
+    const touched = day ? day.ventures : recent
+    if (touched.length === 0) return { hours: LEFT_OFF_HOURS, date: "", label: "", entries: [] }
+    const entries = touched.map((d) => {
       const row = latestBrief(db, d.id)
       const valid = row ? parseBrief(row.valid_json) : null
       return leftOffEntry(
@@ -129,7 +135,8 @@ export function readLeftOff(now: Date = new Date()): LeftOff | VenturesError | n
         readRuns(db, d.id, row?.created_at ?? null).failed !== null,
       )
     })
-    return { date: day.date, label: dayLabel(day.date, localDay(now)), entries }
+    if (!day) return { hours: LEFT_OFF_HOURS, date: "", label: "", entries }
+    return { hours: null, date: day.date, label: dayLabel(day.date, localDay(now)), entries }
   })
 }
 

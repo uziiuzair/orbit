@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { ValidBriefing } from "@orbit/agent"
-import { dayLabel, leftOffEntry, leftOffHeadline } from "./left-off.ts"
+import { dayLabel, leftOffEntry, leftOffHeadline, touchedDay } from "./left-off.ts"
 
 const src = [{ observation_id: "o1", quote: "something real", verified: true }]
 const brief = (over: Partial<ValidBriefing>): ValidBriefing => ({
@@ -28,6 +28,20 @@ describe("leftOffHeadline", () => {
   it("counts in words and names the day", () => {
     expect(leftOffHeadline("Yesterday", 3)).toEqual({ before: "Yesterday you moved across ", hot: "three ventures", after: "." })
     expect(leftOffHeadline("Friday", 1)).toEqual({ before: "On Friday you worked on ", hot: "one venture", after: "." })
+  })
+})
+
+describe("the last 36 hours", () => {
+  it("the headline names the window instead of a day", () => {
+    expect(leftOffHeadline("", 3, 36)).toEqual({ before: "In the last 36 hours you moved across ", hot: "three ventures", after: "." })
+    expect(leftOffHeadline("", 1, 36)).toEqual({ before: "In the last 36 hours you worked on ", hot: "one venture", after: "." })
+  })
+
+  it("says which day a venture was last touched, since the window spans two or three", () => {
+    const now = new Date(2026, 9, 27, 17, 0)
+    expect(touchedDay(new Date(2026, 9, 27, 9, 5).toISOString(), now)).toBe("today")
+    expect(touchedDay(new Date(2026, 9, 26, 23, 50).toISOString(), now)).toBe("yesterday")
+    expect(touchedDay(new Date(2026, 9, 25, 23, 50).toISOString(), now)).toBe("Sunday")
   })
 })
 

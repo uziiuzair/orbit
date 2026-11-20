@@ -99,6 +99,9 @@ Found 2026-11-05: `orbit restart` on Node 24.19 (macOS) died with an uncaught `s
 ## D21 Briefing failures heal when they can and show when they cannot
 A connector added on claude.ai no longer stops briefings: the guard still kills any session showing a tool outside the allowlist before the model's first turn, then the adapter starts again with those exact MCP tools denied. It only ever hides tools; a list that changes mid-run or an unexpected built-in stays a refusal. A run that timed out before the model answered (the Mac slept, the network dropped) is tried again up to three times, 20 minutes apart. Anything still failing shows as "Briefing failed" on the home page and fails `orbit doctor`, so "Briefing on its way" only ever means on its way.
 
+## D24 Where you left off covers the last 36 hours
+Founder direction (2026-11-20). The home panel showed only the last working day before today, so this morning's work was missing until tomorrow. It now lists every tracked venture the founder touched in a rolling 36 hours, today included, and says which day each was last touched. When the window is empty it falls back to the last working day, so the panel is never blank after a weekend.
+
 ## Open questions (verify at build time)
 - Claude Code `-p` structured output flag and envelope field names on the installed version.
 - Codex `exec --output-schema` and JSONL event names on the installed version.
