@@ -1,10 +1,7 @@
 /*
  * Base layer and shell, ported from Arlo desktop (tokens.css, App.css,
- * views/Contacts.css). The colour system is NOT here: the Dayline ground
- * declares it on :root (components/dayline/dayline.css), because the ground
- * follows the clock and sets text, line and accent for the whole document.
- * No hardcoded colour belongs in this file, with one exception: the lane
- * palette below, which is Studio Ink itself.
+ * views/Contacts.css). The colour system is NOT here: Midnight declares it on
+ * :root (app/midnight.css). No hardcoded colour belongs in this file.
  */
 
 @font-face {
@@ -19,29 +16,6 @@
   --font-body: "Avenir Next", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --content-top: 34px;
-}
-
-/* Lane colours for the venture page's lane map: Studio Ink at full strength on
-   the dark grounds, and pulled toward the ink on the four daylight grounds so a
-   2px line keeps its contrast against cream. Mixed from --tx, the day values
-   follow whichever daylight ground is up. */
-:root {
-  --lane-1: color-mix(in srgb, #9f85ff 60%, var(--tx));
-  --lane-2: color-mix(in srgb, #25e2a6 60%, var(--tx));
-  --lane-3: color-mix(in srgb, #02d8df 60%, var(--tx));
-  --lane-4: color-mix(in srgb, #ff8b58 60%, var(--tx));
-  --lane-5: color-mix(in srgb, #d36cff 60%, var(--tx));
-  --lane-6: color-mix(in srgb, #ffb600 60%, var(--tx));
-}
-
-:root[data-ground="dusk"],
-:root[data-ground="night"] {
-  --lane-1: #9f85ff;
-  --lane-2: #25e2a6;
-  --lane-3: #02d8df;
-  --lane-4: #ff8b58;
-  --lane-5: #d36cff;
-  --lane-6: #ffb600;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -74,12 +48,6 @@ h1, h2, h3 {
 
 /* --- shell --------------------------------------------------------------- */
 
-/* The sky's orb and ambient layers are far wider than the window. Under
-   dayline.css's `overflow: hidden` the sky is still a scroll container, and
-   focusing a control scrolls it, sliding the whole app off screen. `clip`
-   paints the same and cannot be scrolled. */
-.dayline { overflow: clip; }
-
 .app {
   position: relative;
   z-index: 1;
@@ -87,8 +55,8 @@ h1, h2, h3 {
   display: grid;
   grid-template-columns: 184px minmax(0, 1fr);
   /* One row the height of the window. An auto row grows to fit a long page,
-     .main then never scrolls, and the sky (overflow: hidden) scrolls instead,
-     dragging the rail off screen. */
+     .main then never scrolls, and the window scrolls instead, dragging the
+     rail off screen. */
   grid-template-rows: minmax(0, 1fr);
 }
 

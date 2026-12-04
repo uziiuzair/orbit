@@ -142,7 +142,7 @@ function list(names: string[]): string {
 }
 
 /**
- * The one sentence at the top of the page (Dayline: one sentence first). It
+ * The one sentence at the top of the page (one sentence first). It
  * states counts from the ledger and names ventures; it never characterises
  * them. `hot` is the phrase the accent picks out.
  */

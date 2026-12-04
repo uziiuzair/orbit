@@ -105,6 +105,9 @@ Found 2026-11-20: the collect stage failed about once a day with `database is lo
 ## D24 Where you left off covers the last 36 hours
 Founder direction (2026-11-20). The home panel showed only the last working day before today, so this morning's work was missing until tomorrow. It now lists every tracked venture the founder touched in a rolling 36 hours, today included, and says which day each was last touched. When the window is empty it falls back to the last working day, so the panel is never blank after a weekend.
 
+## D23 The UI is Midnight, one fixed dark ground
+Founder direction (2026-11-20), replacing the Dayline half of D13. The sky, orb, weather and clock-following grounds are gone. `apps/web/app/midnight.css` declares one blue-black ground and its inks, hairlines, accent and lane colours on `:root`; every other stylesheet still reads only those tokens. The orbit dashboard and the editorial grammar stay: no cards, hairlines and type scale for structure, one accent. Orbit no longer tracks Arlo desktop's Dayline files.
+
 ## Open questions (verify at build time)
 - Claude Code `-p` structured output flag and envelope field names on the installed version.
 - Codex `exec --output-schema` and JSONL event names on the installed version.
