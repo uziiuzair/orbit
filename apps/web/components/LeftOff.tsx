@@ -1,5 +1,5 @@
 import Link from "next/link"
-import { leftOffHeadline, longDate, type LeftOff as LeftOffData } from "../lib/left-off"
+import { leftOffHeadline, longDate, touchedDay, type LeftOff as LeftOffData } from "../lib/left-off"
 
 const time = (ts: string) =>
   new Date(ts).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).toLowerCase()
@@ -16,12 +16,13 @@ export default function LeftOff({ data }: { data: LeftOffData }) {
       </section>
     )
   }
-  const h = leftOffHeadline(data.label, data.entries.length)
+  const h = leftOffHeadline(data.label, data.entries.length, data.hours)
+  const note = data.hours !== null ? `Last ${data.hours} hours` : data.label === "Yesterday" ? `Yesterday, ${longDate(data.date)}` : longDate(data.date)
   return (
     <section className="left-off" aria-label="Where you left off">
       <header className="view-head">
         <span>Where you left off</span>
-        <span className="view-head-note">{data.label === "Yesterday" ? `Yesterday, ${longDate(data.date)}` : longDate(data.date)}</span>
+        <span className="view-head-note">{note}</span>
       </header>
       <h2 className="lo-headline">
         {h.before}
@@ -43,7 +44,7 @@ export default function LeftOff({ data }: { data: LeftOffData }) {
               </p>
             )}
             <p className="lo-meta">
-              Last touched {time(e.last_ts)} · {e.events} {e.events === 1 ? "change" : "changes"}
+              Last touched {data.hours !== null ? `${touchedDay(e.last_ts)} ` : ""}{time(e.last_ts)} · {e.events} {e.events === 1 ? "change" : "changes"}
             </p>
           </article>
         ))}

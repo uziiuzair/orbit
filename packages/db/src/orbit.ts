@@ -207,6 +207,45 @@ export interface WorkingDayOptions {
   lookbackDays?: number
 }
 
+export interface RecentWorkOptions {
+  now?: Date
+  /** How far back the window reaches. */
+  hours?: number
+  /** Only these ventures count; every attributed venture when omitted. */
+  ventureIds?: string[]
+}
+
+/**
+ * The ventures the founder touched in the last `hours` (36 by default), today included,
+ * most recently touched first. A rolling window rather than a calendar day, so work from
+ * this morning and from last night show together. An event stamped after `now` (clock
+ * skew) is inside the window. Empty when nothing happened in it.
+ */
+export function recentWork(db: DB, opts: RecentWorkOptions = {}): WorkingDay["ventures"] {
+  const now = opts.now ?? new Date()
+  const since = new Date(now.getTime() - (opts.hours ?? 36) * 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z")
+  const only = opts.ventureIds ? new Set(opts.ventureIds) : null
+  const rows = db
+    .prepare(
+      `SELECT ev.venture_id AS id, e.ts
+       FROM event_ventures ev JOIN events e USING (event_id)
+       WHERE ev.superseded_by IS NULL AND ev.venture_id NOT IN ('unknown', 'personal')
+         AND e.ts >= ? AND ${MINE}
+       ORDER BY e.ts DESC`
+    )
+    .all(since) as Array<{ id: string; ts: string }>
+  const byVenture = new Map<string, WorkingDay["ventures"][number]>()
+  for (const r of rows) {
+    if (only && !only.has(r.id)) continue
+    const v = byVenture.get(r.id)
+    if (v) {
+      v.events++
+      v.first_ts = r.ts
+    } else byVenture.set(r.id, { id: r.id, first_ts: r.ts, last_ts: r.ts, events: 1 })
+  }
+  return [...byVenture.values()]
+}
+
 /**
  * The founder's last working day before today: the newest calendar day, in their own
  * time zone, on which any venture has a live event. Today never counts, since the

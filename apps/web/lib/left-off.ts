@@ -1,11 +1,16 @@
 import type { ValidBriefing } from "@orbit/agent"
 
 /**
- * The home page's "where you left off": one entry per venture touched on the founder's
- * last working day. The day, the times and the counts are the ledger's; the words are
- * the venture's validated briefing, and only a briefing written after that day's last
- * event speaks for it. Nothing here is written by a model at read time.
+ * The home page's "where you left off": one entry per venture the founder touched in the
+ * last 36 hours, today included. When that window is empty (a weekend, a holiday) it
+ * falls back to their last working day, so the panel still says where they stopped. The
+ * times and the counts are the ledger's; the words are the venture's validated briefing,
+ * and only a briefing written after the venture's last event speaks for it. Nothing here
+ * is written by a model at read time.
  */
+
+/** The window the panel covers. */
+export const LEFT_OFF_HOURS = 36
 
 export interface LeftOffEntry {
   id: string
@@ -23,8 +28,11 @@ export interface LeftOffEntry {
 }
 
 export interface LeftOff {
+  /** The window in hours, or null when it was empty and `date` is the last working day. */
+  hours: number | null
+  /** The last working day; empty while `hours` is set. */
   date: string
-  /** "Yesterday", a weekday inside the last week, or a full date. */
+  /** "Yesterday", a weekday inside the last week, or a full date; empty while `hours` is set. */
   label: string
   entries: LeftOffEntry[]
 }
@@ -52,11 +60,21 @@ export function longDate(date: string): string {
 
 const NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
 
-/** "Yesterday you moved across three ventures." */
-export function leftOffHeadline(label: string, count: number): { before: string; hot: string; after: string } {
-  const when = label === "Yesterday" ? "Yesterday" : `On ${label}`
+/** "In the last 36 hours you moved across three ventures.", or the same for a named day. */
+export function leftOffHeadline(label: string, count: number, hours: number | null = null): { before: string; hot: string; after: string } {
+  const when = hours !== null ? `In the last ${hours} hours` : label === "Yesterday" ? "Yesterday" : `On ${label}`
   if (count === 1) return { before: `${when} you worked on `, hot: "one venture", after: "." }
   return { before: `${when} you moved across `, hot: `${NUMBERS[count] ?? count} ventures`, after: "." }
+}
+
+/** Which day `ts` fell on, in the machine's zone, as the panel says it beside a time. */
+export function touchedDay(ts: string, now: Date = new Date()): string {
+  const t = new Date(ts)
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const back = Math.round((midnight(now) - midnight(t)) / DAY_MS)
+  if (back <= 0) return "today"
+  if (back === 1) return "yesterday"
+  return WEEKDAYS[t.getDay()]!
 }
 
 export function leftOffEntry(

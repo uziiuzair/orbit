@@ -304,6 +304,27 @@ describe("lastWorkingDay", () => {
     expect(lastWorkingDay(db, { now, timeZone: "UTC", lookbackDays: 2 })).toBeNull()
   })
 
+  it("recentWork: the founder's ventures in the last 36 hours, today included, newest first", async () => {
+    const { recentWork } = await import("./orbit.ts")
+    const now = new Date("2026-10-27T12:00:00Z")
+    const db = setup([
+      ["orbit", "2026-10-27T11:00:00Z"], // an hour ago
+      ["presence", "2026-10-26T18:30:00Z"],
+      ["orbit", "2026-10-26T01:00:00Z"], // 35 hours ago: inside
+      ["arlo", "2026-10-25T23:59:00Z"], // 36 hours and a minute: outside
+      ["unknown", "2026-10-27T10:00:00Z"],
+      ["lavvo", "2026-10-28T09:00:00Z"], // stamped in the future (clock skew): counts as now
+    ])
+    expect(recentWork(db, { now })).toEqual([
+      { id: "lavvo", first_ts: "2026-10-28T09:00:00Z", last_ts: "2026-10-28T09:00:00Z", events: 1 },
+      { id: "orbit", first_ts: "2026-10-26T01:00:00Z", last_ts: "2026-10-27T11:00:00Z", events: 2 },
+      { id: "presence", first_ts: "2026-10-26T18:30:00Z", last_ts: "2026-10-26T18:30:00Z", events: 1 },
+    ])
+    expect(recentWork(db, { now, ventureIds: ["presence"] }).map((v) => v.id)).toEqual(["presence"])
+    expect(recentWork(db, { now, hours: 2 }).map((v) => v.id)).toEqual(["lavvo", "orbit"])
+    expect(recentWork(db, { now: new Date("2026-11-27T12:00:00Z") })).toEqual([])
+  })
+
   it("only the founder's own events make a working day", async () => {
     const { lastWorkingDay } = await import("./orbit.ts")
     const now = new Date("2026-10-27T12:00:00Z")

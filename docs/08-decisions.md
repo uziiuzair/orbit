@@ -102,6 +102,9 @@ A connector added on claude.ai no longer stops briefings: the guard still kills 
 ## D22 Every write transaction takes the lock first
 Found 2026-11-20: the collect stage failed about once a day with `database is locked`, in under a second. The daemon, the web server, the CLI and each briefing's tool server write to one file. A plain `BEGIN` that reads and then writes holds a snapshot; if another connection commits before its first write, SQLite refuses the upgrade at once and the busy timeout never applies. `writeTx` in `packages/db/src/open.ts` opens with `BEGIN IMMEDIATE`, so a second writer waits instead. All write transactions go through it, and a test fails if `db.transaction` appears anywhere else.
 
+## D24 Where you left off covers the last 36 hours
+Founder direction (2026-11-20). The home panel showed only the last working day before today, so this morning's work was missing until tomorrow. It now lists every tracked venture the founder touched in a rolling 36 hours, today included, and says which day each was last touched. When the window is empty it falls back to the last working day, so the panel is never blank after a weekend.
+
 ## Open questions (verify at build time)
 - Claude Code `-p` structured output flag and envelope field names on the installed version.
 - Codex `exec --output-schema` and JSONL event names on the installed version.
